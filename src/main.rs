@@ -25,12 +25,16 @@ The editor listens on 127.0.0.1:N (default 7352) and opens in your browser.
   --no-open    print the link without opening a browser
   --bind ADDRESS   listen there instead of 127.0.0.1 (0.0.0.0 in a container)
   --public URL     peel is on a server, reached at URL through a proxy that
-               speaks HTTPS: Go live's link is URL/?join=CODE, and the
-               people who join are anonymous. PEEL_TOKEN in the environment
-               is the host's token, so the host's link outlives a restart.
+               speaks HTTPS, and holds a class: its link is URL/?join=CODE,
+               the same every time, and lets people in from Begin class to
+               End class, each by a four-digit ID (one in DIR/.peel/roster
+               when that lists any). They are anonymous to each other.
+               PEEL_TOKEN in the environment is the host's token, so the
+               host's link outlives a restart.
 
 In the editor, Go live gives a link others on your network can watch by, and
-ask to drive. Let Claude drive hands Claude Code the wheel.
+ask to drive, until you stop sharing. Let Claude drive hands Claude Code the
+wheel.
 
 peel hook ROOT DRIVER is a Claude Code hook: it records the prompt or
 change on its standard input in ROOT/.peel/ai-usage.jsonl, and refuses a
@@ -94,7 +98,8 @@ async fn serve(options: Options) -> Result<(), String> {
     std::fs::write(&claude_settings, journal::claude_settings(&root, &session_file).to_string()).map_err(|error| error.to_string())?;
     let token = std::env::var("PEEL_TOKEN").ok().filter(|token| token.len() >= 16).unwrap_or_else(live::secret);
     let host = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "host".to_owned());
-    let app = Arc::new(server::App { root, port, public: options.public, live: live::Live::new(&token), token, host, claude_settings, session_file });
+    let live = live::Live::new(&token, &root, options.public.as_deref());
+    let app = Arc::new(server::App { root, port, public: options.public, live, token, host, claude_settings, session_file });
     app.live.drive(&app, serde_json::json!(0), false);
     tokio::spawn(live::tail(app.clone()));
     let url = format!("{}/?token={}", app.public.clone().unwrap_or(format!("http://127.0.0.1:{port}")), app.token);

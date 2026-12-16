@@ -3,13 +3,15 @@
 //
 //   await connect()      resolves once the session is known
 //   live.me              who this page is: 0 is the host
-//   live.session         { people: [[id, name]], driver, asking, link, terminals, fork, anonymous };
-//                        fork is { file, hole, started, proposals } or null
+//   live.id              a guest's four-digit ID, where the session is a class (given at the door)
+//   live.session         { people: [[id, name]], driver, asking, link, open, terminals, fork, anonymous };
+//                        open says whether the link lets anyone in; fork is { file, hole, started, proposals } or null
 //   live.proposing()     the path this page writes a copy of its own of, in a fork (a guest's), else null
 //   live.host()  live.driving()  live.name(id)
 //   live.leading()       this page is the one the others watch: the driver's, or the host's while Claude drives
 //   live.send(message)   say something to the server
-//   live.on.session(), .view(view), .edit(edit), .journal(event)   set by main.js
+//   live.on.session(), .view(view), .edit(edit), .point(point), .journal(event)   set by main.js
+//   live.on.over()       the host closed the session, and this guest is out of it
 
 import { api } from "./api.js";
 
@@ -17,9 +19,10 @@ let socket;
 
 export const live = {
   me: null,
-  session: { people: [], driver: 0, asking: null, link: null, terminals: [], fork: null, anonymous: false },
+  id: null,
+  session: { people: [], driver: 0, asking: null, link: null, open: false, terminals: [], fork: null, anonymous: false },
   proposing: () => (live.me !== 0 && live.session.fork?.file) || null,
-  on: { session() {}, view() {}, edit() {}, journal() {} },
+  on: { session() {}, view() {}, edit() {}, point() {}, journal() {}, over() {} },
   host: () => live.me === 0,
   driving: () => live.session.driver === live.me,
   leading: () => live.driving() || (live.host() && live.session.driver === "claude"),
@@ -37,17 +40,22 @@ export function connect() {
       if ("you" in message) {
         live.me = message.you;
         document.body.classList.toggle("guest", !live.host());
-        // who this is, said again each time the page connects: the server keeps neither past a restart
+        // their name, said again each time the page connects: the server does not keep it past a restart
         if (localStorage.getItem("peel.name")) live.send({ name: localStorage.getItem("peel.name") });
-        if (localStorage.getItem("peel.id")) live.send({ id: localStorage.getItem("peel.id") });
+        // their ID the server has, from the door: kept here only to offer there next time
+        live.id = message.id ?? null;
+        if (live.id) localStorage.setItem("peel.id", live.id);
         if (message.view) live.on.view(message.view);
       } else if (message.session) {
         live.session = message.session;
         live.on.session();
         resolve();
+      } else if (message.over) {
+        socket.onclose = null;
+        live.on.over();
       } else if (message.from !== live.me) {
         // in a fork a guest is on a copy of their own: the driver's moves are not theirs to follow
-        for (const kind of ["view", "edit", "journal"]) if (message[kind] && (kind === "journal" || !live.proposing())) live.on[kind](message[kind]);
+        for (const kind of ["view", "edit", "point", "journal"]) if (message[kind] && (kind === "journal" || !live.proposing())) live.on[kind](message[kind]);
       }
     };
     socket.onclose = () => setTimeout(connect, 1000);

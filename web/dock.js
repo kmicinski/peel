@@ -2,7 +2,8 @@
 // that runs something runs it here, as a command you can read.
 //
 // The terminals are the session's (src/pty.rs): the server runs them, and
-// everyone in the session sees the same ones. Only the host types in them.
+// everyone in the session sees the same ones. The host types in them; a
+// guest who is driving, in the one they started.
 //
 //   terminal(name, command, { directory, hint, keep, focus })
 //       run `command` (your shell when empty) in `directory` as the terminal
@@ -18,7 +19,7 @@ import { css, h } from "./dom.js";
 import { live } from "./live.js";
 import { settings } from "./settings.js";
 
-const tabs = new Map(); // name -> { element, show(), fit(), close(), id? }; a terminal has the server's id
+const tabs = new Map(); // name -> { element, show(), fit(), close(), id?, owner? }; a terminal has the server's id, and who started it
 let current = null;
 let session = []; // the terminals as the server last described them
 let wanted = null; // the terminal just asked for, shown and focused when it comes
@@ -32,7 +33,7 @@ function select(name, focus = true) {
   document.getElementById("dock-tabs").replaceChildren(...[...[...tabs.keys()].map((tab) =>
     h("button", { className: `tab${tab === current ? " active" : ""}`, onclick: () => select(tab) },
       tab,
-      (live.host() || !tabs.get(tab).id) && h("span", { className: "x", title: "Close", onclick: (event) => { event.stopPropagation(); close(tab); } }, "×"))),
+      (live.host() || !tabs.get(tab).id || tabs.get(tab).owner === live.me) && h("span", { className: "x", title: "Close", onclick: (event) => { event.stopPropagation(); close(tab); } }, "×"))),
   h("span", { className: "spacer" }),
   live.host() && h("button", { className: "quiet", title: "A new terminal", onclick: () => terminal(`Terminal ${session.length + 1}`) }, "＋")].filter(Boolean));
   tabs.get(current)?.show(focus);
@@ -83,7 +84,7 @@ export function terminal(name, command = "", { directory = "", hint = "", keep =
 
 // A tab on the server's terminal `name`. The host's page sets its size;
 // everyone else's takes that size, so a full-screen program looks the same.
-function attach({ name, id }) {
+function attach({ name, id, owner }) {
   const element = h("div", { className: "terminal" });
   const term = new Terminal({ fontFamily: css("mono"), fontSize: 12, cursorBlink: true, theme: colors() });
   const fit = new FitAddon.FitAddon();
@@ -100,6 +101,7 @@ function attach({ name, id }) {
   settings.dark.listeners.add(retheme);
   add(name, {
     id,
+    owner,
     element,
     fit: () => live.host() && term.element && fit.fit(),
     resize: ({ cols, rows }) => !live.host() && term.resize(cols, rows),

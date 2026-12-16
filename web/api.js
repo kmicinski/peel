@@ -9,7 +9,7 @@ const url = (route, params = {}) => `api/${route}?${new URLSearchParams(params)}
 
 async function request(route, params, options) {
   const response = await fetch(url(route, params), options);
-  if (!response.ok) throw new Error(await response.text());
+  if (!response.ok) throw Object.assign(new Error(await response.text()), { status: response.status });
   return response;
 }
 
@@ -17,8 +17,12 @@ const server = {
   local: true,
   socket: (route, params) => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/${url(route, params)}`),
   terminal: (method, params) => request("pty", params, { method }),
-  // open the session to others: answers the link to join by, and under it anything to warn of
+  // open the session to others: answers the link to join by, and under it anything to say of it
   share: () => request("share", {}, { method: "POST" }).then((response) => response.text()),
+  // close it: the link lets nobody in, and every guest is out
+  unshare: () => request("share", {}, { method: "DELETE" }),
+  // a guest corrects the four-digit ID they gave at the door; refused with the reason
+  identify: (id) => request("id", { id }, { method: "POST" }),
   // what guests have proposed in a fork, for the host: { revision, proposals: [[guest, who, text, bonus]] },
   // the proposals left out when `since` is still the revision
   proposals: (since = "") => request("proposals", { since }).then((response) => response.json()),

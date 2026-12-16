@@ -8,8 +8,10 @@
 //!   POST   /api/rename?from=A&to=B
 //!   POST   /api/journal            append an event to the AI usage journal
 //!   GET    /api/zip?path=DIR       DIR as a zip, with the journal: a submission
-//!   /api/pty                       the terminals (pty.rs)
-//!   /api/live, POST /api/share     the live session (live.rs)
+//!   /api/pty                       the terminals (pty.rs): the host's, and a driving guest's to run in
+//!   /api/live                      the live session (live.rs)
+//!   POST   /api/share              open it to others: answers the link to join by. DELETE closes it
+//!   POST   /api/id?id=1234         a guest corrects the ID they gave at the door
 //!   GET    /api/proposals          what guests have proposed in a fork: the host's to read
 //!   GET    /api/fork               the fork a guest is in: what they write a copy of
 //!   POST   /api/bonus?guest=N&on=B  the host marks guest N's proposal for a bonus, or unmarks it
@@ -17,8 +19,9 @@
 //!
 //! Every request must carry a cookie that says who it is from, and come
 //! from the editor's own page: the API can run commands. The link printed
-//! at startup sets the host's cookie; a live session's link, a guest's. The
-//! guard below is all a guest may do.
+//! at startup sets the host's cookie; a live session's link, a guest's,
+//! while the session is open, and for the public once they have said who
+//! they are (`door`). The guard below is all a guest may do.
 
 use crate::live::{self, Live, Me};
 use crate::{journal, lsp, pty};
@@ -27,7 +30,7 @@ use axum::extract::{Extension, Query, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use axum::http::{Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::{AppendHeaders, Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -81,7 +84,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/pty", get(pty::attach).post(pty::start).delete(pty::stop))
         .route("/api/lsp", get(lsp::connect))
         .route("/api/live", get(live::connect))
-        .route("/api/share", post(live::share))
+        .route("/api/share", post(live::share).delete(live::close))
+        .route("/api/id", post(live::identify))
         .route("/api/proposals", get(live::proposals))
         .route("/api/fork", get(live::fork))
         .route("/api/bonus", post(live::bonus))
@@ -92,42 +96,90 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 /// Dotfiles, and what is inside dot-directories: a guest sees none of it.
-fn hidden(path: &str) -> bool {
+pub fn hidden(path: &str) -> bool {
     path.split('/').any(|part| part.starts_with('.'))
 }
 
-/// What a guest may do: look at the project, and change files while driving.
+/// What a guest may do: look at the project, and while driving change
+/// files and run them (pty.rs says how far that goes).
 fn guest_may(app: &App, me: Me, request: &Request) -> bool {
     let params = Query::<Params>::try_from_uri(request.uri()).map(|Query(params)| params).unwrap_or_default();
     let visible = !params.values().any(|value| hidden(value));
     match (request.method(), request.uri().path()) {
         (&Method::GET, "/api/state" | "/api/live" | "/api/pty" | "/api/fork") => true,
         (&Method::GET, "/api/file") => visible,
+        (&Method::POST, "/api/id") => true,
         (_, "/api/file" | "/api/rename") => visible && app.live.drives(me),
+        (&Method::POST | &Method::DELETE, "/api/pty") => app.live.drives(me),
         (&Method::GET, path) => !path.starts_with("/api/"),
         _ => false,
     }
 }
 
+/// The page at the door, for someone with the link and no cookie: the
+/// session is closed, or (for the public) they are asked who they are. It
+/// stands alone: nothing of the editor is served to someone not yet in.
+fn door(app: &App, refused: live::Refused) -> Response {
+    let (closed, opens) = if app.public.is_some() { ("Class is not in session.", "your instructor begins class") } else { ("This session is not open.", "its host shares it again") };
+    let body = match refused {
+        live::Refused::Stranger => return (StatusCode::FORBIDDEN, "Open the link peel printed when it started, or the link you were given to join.").into_response(),
+        // it looks again by itself, for whoever is early; not for ever, for the tab somebody forgot
+        live::Refused::Closed => format!("<p class=\"strong\">{closed}</p><p>This page opens by itself when {opens}.</p>
+<script>const since = Number(sessionStorage.peelWaiting ??= Date.now()); if (Date.now() - since < 3 * 3600e3) setTimeout(() => location.reload(), 8000);</script>"),
+        live::Refused::Ask(wrong) => format!("<form method=\"post\"><label for=\"id\">Your four-digit ID</label>
+<input id=\"id\" name=\"id\" inputmode=\"numeric\" pattern=\"[0-9]{{4}}\" maxlength=\"4\" autocomplete=\"off\" required autofocus>
+<p class=\"bad\">{wrong}</p><button>Join class</button>
+<p>The four digits your instructor knows you by. Only your instructor sees it: it is how attendance is kept.</p></form>
+<script>delete sessionStorage.peelWaiting; document.getElementById(\"id\").value = localStorage.getItem(\"peel.id\") ?? \"\";</script>"),
+    };
+    Html(DOOR.replace("BODY", &body)).into_response()
+}
+
+// Solarized, as web/style.css: the door has no stylesheet to borrow.
+const DOOR: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Peel</title>
+<style>
+:root { color-scheme: light dark; --page: #fdf6e3; --chrome: #eee8d5; --border: #d9d2c2; --text: #657b83; --strong: #586e75; }
+@media (prefers-color-scheme: dark) { :root { --page: #002b36; --chrome: #073642; --border: #0d4654; --text: #839496; --strong: #93a1a1; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--page); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Helvetica, Arial, sans-serif; }
+main { width: min(21rem, 88vw); text-align: center; }
+h1 { margin: 0 0 1.2rem; font-size: 22px; color: #cb4b16; letter-spacing: 0.3px; }
+.strong, label { display: block; font-size: 17px; color: var(--strong); }
+input { width: 100%; margin: 0.8rem 0 0; padding: 0.5rem 0 0.5rem 0.4em; font: 30px \"SF Mono\", Menlo, Monaco, Consolas, monospace; letter-spacing: 0.4em; text-align: center; color: var(--strong); background: var(--chrome); border: 1px solid var(--border); border-radius: 8px; }
+input:focus { outline: 2px solid #268bd2; outline-offset: 1px; }
+button { width: 100%; padding: 0.65rem; font: inherit; font-size: 16px; font-weight: 600; color: #fdf6e3; background: #268bd2; border: 0; border-radius: 8px; cursor: pointer; }
+.bad { min-height: 1.5em; margin: 0.5rem 0; color: #dc322f; }
+</style>
+<main><h1>🍊 Peel</h1>BODY</main>";
+
 async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Response {
     let cookie = format!("peel{}", app.port);
-    // a link carries a token: trade it for a cookie, the host's or a new guest's
-    let secret = match request.uri().query().and_then(|query| query.split_once('=')) {
-        Some(("token", token)) if token == app.token => Some(app.token.clone()),
-        Some(("join", token)) => app.live.admit(token),
-        _ => None,
-    };
-    if let Some(secret) = secret {
-        let secure = if app.public.as_ref().is_some_and(|public| public.starts_with("https:")) { "; Secure" } else { "" };
-        let set = format!("{cookie}={secret}; HttpOnly; SameSite=Strict; Path=/{secure}");
-        return (StatusCode::SEE_OTHER, [(SET_COOKIE, set), (LOCATION, request.uri().path().to_owned())]).into_response();
-    }
     let me = {
         let header = |name| request.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or("");
         let ours = header(ORIGIN).is_empty() || header(ORIGIN).ends_with(&format!("://{}", header(HOST)));
         let secret = header(COOKIE).split("; ").find_map(|pair| pair.strip_prefix(&cookie)?.strip_prefix('='));
         secret.filter(|_| ours).and_then(|secret| app.live.who(secret))
     };
+    // a link carries a token: trade it for a cookie, the host's or a new guest's, and go in
+    let path = request.uri().path().to_owned();
+    let enter = |secret: Option<String>| {
+        let secure = if app.public.as_ref().is_some_and(|public| public.starts_with("https:")) { "; Secure" } else { "" };
+        let set = secret.map(|secret| (SET_COOKIE, format!("{cookie}={secret}; HttpOnly; SameSite=Strict; Path=/{secure}")));
+        let headers: Vec<_> = set.into_iter().chain([(LOCATION, path.clone())]).collect();
+        (StatusCode::SEE_OTHER, AppendHeaders(headers)).into_response()
+    };
+    match request.uri().query().and_then(|query| query.split_once('=')).map(|(key, token)| (key, token.to_owned())) {
+        Some(("token", token)) if token == app.token => return enter(Some(app.token.clone())),
+        // in already: a second look at the link makes nobody a second guest
+        Some(("join", _)) if me.is_some() => return enter(None),
+        Some(("join", token)) => {
+            // the door's form posts id=1234
+            let body = if request.method() == Method::POST { axum::body::to_bytes(std::mem::take(request.body_mut()), 64).await.ok() } else { None };
+            let id = body.as_deref().and_then(|body| std::str::from_utf8(body).ok()).and_then(|body| body.strip_prefix("id="));
+            return app.live.admit(&app, &token, id).map_or_else(|refused| door(&app, refused), |secret| enter(Some(secret)));
+        }
+        _ => {}
+    }
     match me {
         Some(me) if me.0 == 0 || guest_may(&app, me, &request) => {
             request.extensions_mut().insert(me);

@@ -9,9 +9,18 @@
 //!   GET    /api/pty?name=N    a WebSocket on it: the output so far, then as
 //!          it comes. From the host, text is keystrokes and 4 bytes are the
 //!          size (u16 cols, u16 rows); what a guest sends is dropped.
+//!
+//! The terminals are the host's. A guest has them only while driving, the
+//! one guest the host gave the wheel: they may run a command (Run, Test,
+//! REPL: never a bare shell), type in the terminal they started, and end
+//! it. When the wheel leaves them what they started is stopped
+//! (live.rs `drive`), so it is one guest's program at a time and no
+//! longer than the host lets it be. It is no fence round what that
+//! program does: the command is the page's to send, so whoever drives can
+//! run whatever a program can.
 
 use crate::live::Me;
-use crate::server::{App, Outcome, Params, failed, resolve};
+use crate::server::{App, Outcome, Params, failed, hidden, resolve};
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
@@ -31,6 +40,8 @@ pub struct Terminal {
     name: String,
     /// Tells a terminal from the one it replaced.
     id: u64,
+    /// Who started it: the host (0), or the guest who was driving.
+    owner: u64,
     output: broadcast::Sender<Vec<u8>>,
     state: Mutex<Pty>,
 }
@@ -51,7 +62,15 @@ const fn size((cols, rows): (u16, u16)) -> PtySize {
 impl Terminal {
     pub fn describe(&self) -> Value {
         let state = self.state.lock().unwrap();
-        json!({ "name": self.name, "id": self.id, "running": state.running, "cols": state.size.0, "rows": state.size.1 })
+        json!({ "name": self.name, "id": self.id, "owner": self.owner, "running": state.running, "cols": state.size.0, "rows": state.size.1 })
+    }
+
+    pub fn owner(&self) -> u64 {
+        self.owner
+    }
+
+    fn running(&self) -> bool {
+        self.state.lock().unwrap().running
     }
 
     /// Output: kept, and sent to whoever is attached.
@@ -65,8 +84,12 @@ impl Terminal {
         let _ = self.output.send(bytes.to_vec());
     }
 
-    fn kill(&self) {
-        let _ = self.state.lock().unwrap().killer.kill();
+    /// Stop what runs in it. Not once it has exited: its number may be another's by then.
+    pub fn kill(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.running {
+            let _ = state.killer.kill();
+        }
     }
 }
 
@@ -90,9 +113,19 @@ fn end(app: &App, name: &str) {
     app.live.terminals(|all| all.retain(|terminal| terminal.name != name || { terminal.kill(); false }));
 }
 
-pub async fn start(State(app): State<Arc<App>>, Query(params): Query<Params>) -> Outcome<()> {
+pub async fn start(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Query(params): Query<Params>) -> Outcome<()> {
     let param = |key| params.get(key).cloned().unwrap_or_default();
     let (name, command, hint) = (param("name"), param("cmd"), param("hint"));
+    // a guest, who is driving (server.rs guard): a command, where guests can see, in no terminal that someone else is using
+    if me.0 != 0 {
+        let refuse = |why: &str| Err((StatusCode::FORBIDDEN, why.to_owned()));
+        if command.is_empty() || hidden(&param("cwd")) {
+            return refuse("Only the host opens a shell.");
+        }
+        if app.live.terminals(|all| all.iter().any(|terminal| terminal.name == name && terminal.owner != me.0 && terminal.running())) {
+            return refuse(&format!("The terminal {name} is in use: the host can close it."));
+        }
+    }
     let pair = native_pty_system().openpty(size((80, 24))).map_err(failed)?;
     let mut builder = shell(&command);
     builder.cwd(resolve(&app, &params, "cwd")?);
@@ -107,7 +140,7 @@ pub async fn start(State(app): State<Arc<App>>, Query(params): Query<Params>) ->
         killer: child.clone_killer(),
         master: pair.master,
     };
-    let terminal = Arc::new(Terminal { name: name.clone(), id: NEXT.fetch_add(1, Ordering::Relaxed), output: broadcast::channel(256).0, state: Mutex::new(state) });
+    let terminal = Arc::new(Terminal { name: name.clone(), id: NEXT.fetch_add(1, Ordering::Relaxed), owner: me.0, output: broadcast::channel(256).0, state: Mutex::new(state) });
     end(&app, &name);
     app.live.terminals(|all| all.push(terminal.clone()));
     app.live.announce(&app);
@@ -129,8 +162,12 @@ pub async fn start(State(app): State<Arc<App>>, Query(params): Query<Params>) ->
     Ok(())
 }
 
-pub async fn stop(State(app): State<Arc<App>>, Query(params): Query<Params>) {
-    end(&app, params.get("name").map_or("", String::as_str));
+pub async fn stop(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Query(params): Query<Params>) {
+    let name = params.get("name").map_or("", String::as_str);
+    // a guest ends only what they started
+    if me.0 == 0 || app.live.terminals(|all| all.iter().any(|terminal| terminal.name == name && terminal.owner == me.0)) {
+        end(&app, name);
+    }
     app.live.announce(&app);
 }
 
@@ -146,6 +183,11 @@ pub async fn attach(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Q
             let state = terminal.state.lock().unwrap();
             (state.history.clone(), terminal.output.subscribe())
         };
+        // a guest watches only while the session is open (live.rs `close`)
+        let mut over = app.live.over.subscribe();
+        if !app.live.admitted(me) {
+            return;
+        }
         if socket.send(Message::Binary(history.into())).await.is_err() {
             return;
         }
@@ -157,7 +199,8 @@ pub async fn attach(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Q
                     Err(_) => break,
                 },
                 message = socket.recv() => match message {
-                    Some(Ok(Message::Text(keys))) if host => { let _ = terminal.state.lock().unwrap().writer.write_all(keys.as_bytes()); }
+                    // keystrokes: the host's, or those of the guest who started it, while they still drive
+                    Some(Ok(Message::Text(keys))) if host || (terminal.owner == me.0 && app.live.drives(me)) => { let _ = terminal.state.lock().unwrap().writer.write_all(keys.as_bytes()); }
                     Some(Ok(Message::Binary(wide))) if host && wide.len() == 4 => {
                         let wide = (u16::from_le_bytes([wide[0], wide[1]]), u16::from_le_bytes([wide[2], wide[3]]));
                         {
@@ -170,6 +213,7 @@ pub async fn attach(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Q
                     Some(Ok(_)) => {}
                     _ => break,
                 },
+                _ = over.changed(), if !host => break,
             }
         }
     })

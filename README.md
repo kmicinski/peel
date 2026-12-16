@@ -147,12 +147,23 @@ with the AI usage journal.
 
 **Go live** opens the session to others and gives you a link. Whoever
 follows it sees your editor and terminals as you work: the file you are in,
-your cursor, each edit, each command's output.
+each edit, each command's output, and exactly where you are in it. Your
+cursor and what you have selected are drawn in their editor in orange, and
+so is your **mouse**: an arrow on the very character it is over, with the
+word under it marked. Point at an expression and that is what they see
+pointed at, brought into view if it was off their screen. It goes away
+when you type or move the mouse off the text.
 
 - A guest can **Ask to drive**; you **Give** them the wheel and **Take** it
-  back. While they drive, their edits land in your files and you follow.
-- Only the host runs commands and types in terminals. A guest who drives
-  can edit, and nothing more.
+  back. While they drive, their edits land in your files and you follow,
+  with their cursor and mouse drawn in your editor the same way.
+- **Whoever drives can run.** The guest with the wheel has **Run**, **Test**
+  and **REPL**, and types in the terminal they started; everyone sees the
+  output. It runs on the host's machine, so it is one guest at a time, the
+  one you chose, and what they started is stopped when the wheel leaves
+  them. Nobody else runs anything, and no guest gets a shell, the Claude
+  button, or your terminals. Mind what that is, though: a program a guest
+  runs can do whatever a program of yours can there.
 - Guests never see dotfiles or what is inside dot-directories (`.git`,
   `.env`, `.solutions/`, the journal).
 
@@ -160,7 +171,9 @@ The link is plain HTTP to your machine's address on the local network, so
 guests must be able to reach it: the same network, or a tunnel you put in
 front. macOS asks once whether `peel` may accept incoming connections;
 say yes. Go live tries its own link, and says so when a firewall is
-refusing it. The session lasts until `peel` stops.
+refusing it. The session lasts until **Stop sharing**, or until `peel`
+stops: the link then lets nobody in, and everyone watching is out. Go live
+again opens the same link.
 
 ### Fork
 
@@ -214,23 +227,43 @@ reach, behind a proxy that speaks HTTPS:
 PEEL_TOKEN=… peel /srv/class --no-open --public https://peel.example.edu
 ```
 
-- `--public URL` says where people reach it. Go live's link is then
+- `--public URL` says where people reach it. The link to join is then
   `URL/?join=CODE`, eight characters, to read off a screen; no second port
   is opened. The proxy must pass the `Host` header on unchanged, and
   WebSocket upgrades under `/api/`.
+- **The link is the same every class**, so you hand it out once. What
+  changes is whether it lets anyone in: **Begin class** opens it and
+  **End class** shuts it. Before and after, the link shows "Class is not
+  in session", on a page that opens by itself when class begins. Ending
+  class signs every student out: their pages go back to that door, and
+  they see nothing more of the project or the terminals. (The code is
+  kept in `.peel/join`. Write your own there, eight or more letters and
+  digits, or delete it for a new one; either takes a restart.)
 - Guests are **anonymous** to each other: "guest 7", by the order they
   came. No name is asked for or kept, and there are no accounts. Each
-  gives a **four-digit ID** instead, once (their browser keeps it): digits
-  you can match to a student and nobody else can. Only you see it, beside
-  what they propose, and the server takes no proposal without one. It is
-  taken on trust, as a sign-in sheet is.
-- **Attendance** is kept by those IDs in `.peel/attendance.jsonl`: who
-  gave an ID, the forks you held, who answered each (their first proposal
-  in it), and the bonuses you marked, with the proposal that earned one.
-  **Attendance .csv** in the Proposals tab (`GET /api/attendance`) sums it
-  up, a row for each ID on each day: `date,id,forks,answered,bonus`.
-  Nothing else a guest writes is kept: proposals live in memory until
-  Join. One run admits 2,000 guests.
+  gives a **four-digit ID** at the door instead, and is let in only then:
+  digits you can match to a student and nobody else can. Only you see it,
+  beside what they propose. Their browser offers it again next class, and
+  **ID 1234** in their header corrects a typo.
+- **The class list** is `.peel/roster`: an ID at the start of each line,
+  and after it anything you like (`4821 Ada`). With a list, only those IDs
+  come in, and Begin class says how many there are. With no list, or no
+  ID in it, any four digits are taken, as a sign-in sheet takes a name:
+  that is the way to try it out. The list is read each time someone signs
+  in, so a change needs no restart. Nobody but the host reads it, or any
+  dotfile.
+- **Attendance** is kept by those IDs in `.peel/attendance.jsonl`: when
+  class began and ended, who came in, the forks you held, who answered
+  each (their first proposal in it), and the bonuses you marked, with the
+  proposal that earned one. **Attendance .csv** in the Proposals tab
+  (`GET /api/attendance`) sums it up, a row for each ID on each day:
+  `date,id,forks,answered,bonus`. Nothing else a guest writes is kept:
+  proposals live in memory until Join, or the end of class. One class
+  admits 2,000 guests.
+- **Giving a student the wheel lets them run code on the server**, as
+  above. That is as much trust as running a student's proposal yourself:
+  the program can read what `peel` can (the class's files, `.peel`
+  included) and use what it can reach. Run `peel` where that is little.
 - The host's link is `URL/?token=…`, printed at startup. Whoever has it has
   your terminals on that machine: keep it as a password, set `PEEL_TOKEN`
   so it outlives a restart, and run `peel` in a container (`Dockerfile`)

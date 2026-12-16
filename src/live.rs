@@ -5,9 +5,13 @@
 //! and follows the driver's. With one writer there is nothing to merge.
 //!
 //! The host opens the session (POST /api/share: a second listener on every
-//! interface, and a link to join by). A guest who follows the link gets a
-//! cookie of their own, and may then look, and edit while driving. Only
-//! the host runs commands, and guests never see dotfiles (server.rs guard).
+//! interface, and a link to join by) and closes it (DELETE /api/share). A
+//! guest who follows the link while it is open gets a cookie of their own,
+//! and may then look, and edit while driving. Closing takes every guest's
+//! cookie back and ends their connections: the link is a door that is
+//! open from one to the other and at no other time. The host runs
+//! commands, and so may the guest who is driving, until the wheel leaves
+//! them (pty.rs). Guests never see dotfiles (server.rs guard).
 //!
 //! A fork lets everyone write at once without breaking that. The host
 //! forks a file, or a hole in it (a selection: an expression, the body of
@@ -18,26 +22,29 @@
 //! (GET /api/proposals). The file itself still has one writer: the host,
 //! who may put a proposal into it. Ending the fork forgets them all.
 //!
-//! Served for the public (`peel --public URL`), guests are anonymous:
-//! "guest 7" to each other, with no name asked or kept, and the link to
-//! join is short enough to read off a screen. Each gives a four-digit ID,
-//! which the host alone sees, beside their proposal: it is what
-//! attendance and bonuses are kept by (attendance.rs).
+//! Served for the public (`peel --public URL`), the session is a class:
+//! the host begins it and ends it, and the link is the same every time
+//! (`code`), to hand out once. Guests are anonymous: "guest 7" to each
+//! other, with no name asked or kept. Each gives a four-digit ID at the
+//! door, one the class list has when there is a list (attendance.rs), and
+//! is let in only then. The host alone sees it, beside their proposal: it
+//! is what attendance and bonuses are kept by.
 //!
 //! Every page holds /api/live open. It hears, as JSON:
-//!   {"you": id, "view": …}          once: who it is, and where the driver is
-//!   {"session": {people, driver, asking, link, terminals, fork, anonymous}}   on every change;
+//!   {"you": id, "id": …, "view": …} once: who it is, a guest's four-digit ID, and where the driver is
+//!   {"session": {people, driver, asking, link, open, terminals, fork, anonymous}}   on every change;
 //!                                   fork is {file, hole, started, proposals: how many} or null,
 //!                                   hole the selection forked as Monaco's four numbers, or null
 //!   {"from": id, "view": …}, {"from": id, "edit": …}   the driver's, relayed
+//!   {"from": id, "point": …}        where the mouse of the one the others watch is in the text, relayed
 //!   {"journal": event}              each new line of the journal (journal.rs)
+//!   {"over": true}                  a guest, last: the host closed the session
 //! and says:
-//!   {"name": …}   {"view": …}   {"edit": …}   {"ask": true}
+//!   {"name": …}   {"view": …}   {"edit": …}   {"point": …}   {"ask": true}
 //!   {"drive": 0 | id | "claude"}    the host, to anyone; a guest, to give it back
 //!   {"fork": path | null, "hole": …, "base": text}   the host: fork that file as it
 //!                                   stands (base), all of it or the hole; or end the fork
 //!   {"propose": text}               a guest, during a fork: their copy, whole, or their hole's text
-//!   {"id": "1234"}                  a guest: their four-digit ID
 
 use crate::server::{App, failed};
 use crate::{attendance, journal, pty};
@@ -49,8 +56,9 @@ use axum::Json;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, Hasher};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// Who a request comes from: 0 is the host, the rest are guests.
 #[derive(Clone, Copy, PartialEq)]
@@ -59,15 +67,33 @@ pub struct Me(pub u64);
 pub struct Live {
     /// What every page hears.
     pub events: broadcast::Sender<String>,
+    /// Counts the times the session has closed: when it moves, a guest's
+    /// connections end (`connect`, pty.rs `attach`).
+    pub over: watch::Sender<u64>,
     inner: Mutex<Inner>,
+}
+
+/// Why someone with a link is not let in (`Live::admit`).
+pub enum Refused {
+    /// Not the link's token.
+    Stranger,
+    /// The session is not open: class is not in session.
+    Closed,
+    /// Who are you? With what was wrong with the ID given, if one was.
+    Ask(&'static str),
 }
 
 struct Inner {
     /// Cookie to person. The host's is the token of the link peel prints.
     secrets: HashMap<String, u64>,
-    /// The token of the link to join by, while the session is shared.
+    /// The token of the link to join by, and the link: made when the session
+    /// first opens, or for the public at the start, the same every run.
     join: Option<String>,
     link: Option<String>,
+    /// Whether the link lets anyone in: for the public, whether class is in session.
+    open: bool,
+    /// The number the next guest gets: never one a guest has had.
+    next: u64,
     /// Who is connected: their name, and how many pages they have open.
     here: BTreeMap<u64, (String, usize)>,
     /// A person's id, or "claude".
@@ -108,6 +134,8 @@ const BASE: usize = 1_000_000;
 const GUESTS: usize = 2000;
 /// How often a guest may correct their ID: a typo, not a way to fill the record.
 const CORRECTIONS: u8 = 3;
+/// Where the code of the public's link is kept, in the project.
+const CODE: &str = ".peel/join";
 
 /// 128 bits nobody else can guess, from the standard library's hash seeds.
 pub fn secret() -> String {
@@ -121,12 +149,30 @@ fn address() -> String {
     local.map_or("127.0.0.1".to_owned(), |local| local.ip().to_string())
 }
 
+/// The code in the public's link: the same every run, so that the link
+/// can be handed out once and the door (open, shut) is what changes. It is
+/// kept in ROOT/.peel/join, where the host may write one of their own
+/// (eight or more letters and digits); delete the file for a new one.
+fn code(root: &Path) -> String {
+    let file = root.join(CODE);
+    let kept = std::fs::read_to_string(&file).ok().map(|code| code.trim().to_owned());
+    kept.filter(|code| code.len() >= 8 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())).unwrap_or_else(|| {
+        let code = secret()[..8].to_owned();
+        let _ = std::fs::create_dir_all(root.join(".peel")).and_then(|()| std::fs::write(&file, &code));
+        code
+    })
+}
+
 impl Live {
-    pub fn new(host: &str) -> Live {
+    /// `public` is the address the public reaches this at, when it is served for them.
+    pub fn new(host: &str, root: &Path, public: Option<&str>) -> Live {
+        let join = public.map(|_| code(root));
         let inner = Inner {
             secrets: HashMap::from([(host.to_owned(), 0)]),
-            join: None,
-            link: None,
+            link: public.zip(join.as_ref()).map(|(public, join)| format!("{public}/?join={join}")),
+            join,
+            open: false,
+            next: 1,
             here: BTreeMap::new(),
             driver: json!(0),
             session: json!({}),
@@ -139,7 +185,7 @@ impl Live {
             view: Value::Null,
             terminals: Vec::new(),
         };
-        Live { events: broadcast::channel(256).0, inner: Mutex::new(inner) }
+        Live { events: broadcast::channel(256).0, over: watch::channel(0).0, inner: Mutex::new(inner) }
     }
 
     /// Whose cookie `secret` is.
@@ -147,13 +193,37 @@ impl Live {
         self.inner.lock().unwrap().secrets.get(secret).map(|id| Me(*id))
     }
 
-    /// A new guest's cookie, for the right join token.
-    pub fn admit(&self, token: &str) -> Option<String> {
+    /// Whether `me` may still be here: the host, or a guest the session has not closed on.
+    pub fn admitted(&self, me: Me) -> bool {
+        me.0 == 0 || self.inner.lock().unwrap().secrets.values().any(|id| *id == me.0)
+    }
+
+    /// Someone at the door with the link's `token`: a new guest's cookie, or
+    /// why not. The door is open while the session is. For the public they
+    /// say who they are first: `id`, four digits the class list has.
+    pub fn admit(&self, app: &App, token: &str, id: Option<&str>) -> Result<String, Refused> {
         let mut inner = self.inner.lock().unwrap();
-        let secret = (inner.join.as_deref() == Some(token) && inner.secrets.len() <= GUESTS).then(secret)?;
-        let id = inner.secrets.len() as u64;
-        inner.secrets.insert(secret.clone(), id);
-        Some(secret)
+        if inner.join.as_deref() != Some(token) {
+            return Err(Refused::Stranger);
+        }
+        if !inner.open {
+            return Err(Refused::Closed);
+        }
+        if app.public.is_some() {
+            attendance::enrolled(&app.root, id.ok_or(Refused::Ask(""))?).map_err(Refused::Ask)?;
+        }
+        if inner.secrets.len() > GUESTS {
+            return Err(Refused::Ask("The class is full."));
+        }
+        let (secret, guest) = (secret(), inner.next);
+        inner.next += 1;
+        inner.secrets.insert(secret.clone(), guest);
+        if let Some(id) = id.filter(|_| app.public.is_some()) {
+            inner.ids.insert(guest, (id.to_owned(), 0));
+            inner.revision += 1;
+            attendance::note(&app.root, json!({ "kind": "here", "id": id }));
+        }
+        Ok(secret)
     }
 
     pub fn drives(&self, me: Me) -> bool {
@@ -179,6 +249,7 @@ impl Live {
             "driver": inner.driver,
             "asking": inner.asking,
             "link": inner.link,
+            "open": inner.open,
             "fork": inner.fork.as_ref().map(|fork| json!({ "file": fork.file, "hole": fork.hole, "started": fork.started, "proposals": inner.proposals.len() })),
             "anonymous": app.public.is_some(),
             "terminals": inner.terminals.iter().map(|terminal| terminal.describe()).collect::<Vec<_>>(),
@@ -193,12 +264,15 @@ impl Live {
         let _ = std::fs::write(&app.session_file, inner.session.to_string());
     }
 
-    /// Hand the wheel over.
+    /// Hand the wheel over. What a guest was running stops when it is no longer theirs.
     pub fn drive(&self, app: &App, driver: Value, journaled: bool) {
         let name = {
             let mut inner = self.inner.lock().unwrap();
             inner.driver = driver.clone();
             inner.asking = None;
+            for terminal in inner.terminals.iter().filter(|terminal| terminal.owner() != 0 && driver != json!(terminal.owner())) {
+                terminal.kill();
+            }
             let person = driver.as_u64().and_then(|id| inner.here.get(&id)).map(|(name, _)| name.clone());
             person.unwrap_or_else(|| if driver == "claude" { journal::CLAUDE.to_owned() } else { "host".to_owned() })
         };
@@ -248,20 +322,6 @@ impl Live {
                 }
                 self.announce(app);
             }
-        } else if let Some(id) = said["id"].as_str().filter(|id| !host && id.len() == 4 && id.bytes().all(|digit| digit.is_ascii_digit())) {
-            let new = {
-                let mut inner = self.inner.lock().unwrap();
-                let (was, corrections) = inner.ids.get(&me.0).cloned().unwrap_or_default();
-                let new = was != id && corrections <= CORRECTIONS;
-                if new {
-                    inner.ids.insert(me.0, (id.to_owned(), corrections + 1));
-                    inner.revision += 1;
-                }
-                new
-            };
-            if new {
-                attendance::note(&app.root, json!({ "kind": "here", "id": id }));
-            }
         } else if let Some(name) = said["name"].as_str().filter(|_| host || app.public.is_none()) {
             let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
             if let Some(person) = self.inner.lock().unwrap().here.get_mut(&me.0) {
@@ -287,6 +347,10 @@ impl Live {
             self.note(app, "view", said["view"].clone());
             said["from"] = json!(me.0);
             let _ = self.events.send(said.to_string());
+        } else if !said["point"].is_null() && self.leads(me) {
+            // where their mouse is: passed on and not kept, there is one for every move
+            said["from"] = json!(me.0);
+            let _ = self.events.send(said.to_string());
         }
     }
 }
@@ -294,11 +358,16 @@ impl Live {
 pub async fn connect(State(app): State<Arc<App>>, Extension(me): Extension<Me>, upgrade: WebSocketUpgrade) -> Response {
     upgrade.on_upgrade(async move |mut socket| {
         let mut events = app.live.events.subscribe();
+        let mut over = app.live.over.subscribe();
+        // after subscribing, so a session that closes from here on is heard of
+        if !app.live.admitted(me) {
+            return;
+        }
         let view = {
             let mut inner = app.live.inner.lock().unwrap();
             let name = if me.0 == 0 { app.host.clone() } else { format!("guest {}", me.0) };
             inner.here.entry(me.0).or_insert((name, 0)).1 += 1;
-            json!({ "you": me.0, "view": inner.view })
+            json!({ "you": me.0, "id": inner.ids.get(&me.0).map(|(id, _)| id), "view": inner.view })
         };
         if socket.send(Message::Text(view.to_string().into())).await.is_err() {
             return;
@@ -316,6 +385,11 @@ pub async fn connect(State(app): State<Arc<App>>, Extension(me): Extension<Me>, 
                     Some(Ok(_)) => {}
                     _ => break,
                 },
+                // the session closed: a guest is told, and hears no more
+                _ = over.changed(), if me.0 != 0 => {
+                    let _ = socket.send(Message::Text(json!({ "over": true }).to_string().into())).await;
+                    break;
+                }
             }
         }
         // gone; and a guest who leaves while driving leaves the wheel to the host
@@ -331,39 +405,38 @@ pub async fn connect(State(app): State<Arc<App>>, Extension(me): Extension<Me>, 
     })
 }
 
-/// Open the session to others, and answer the link they join by.
+/// Open the session to others, and answer the link they join by, with
+/// under it anything the host should know. For the public this begins class.
 pub async fn share(State(app): State<Arc<App>>) -> Result<String, (StatusCode, String)> {
-    let shared = app.live.inner.lock().unwrap().link.clone();
-    let link = match shared {
+    let made = app.live.inner.lock().unwrap().link.clone();
+    let link = match made {
         Some(link) => link,
         None => {
-            // served for the public already: the same door, and a link short enough to read off a screen
-            let (join, link, listener) = match &app.public {
-                Some(public) => {
-                    let join = secret()[..8].to_owned();
-                    (join.clone(), format!("{public}/?join={join}"), None)
-                }
-                None => {
-                    let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.map_err(failed)?;
-                    let join = secret();
-                    (join.clone(), format!("http://{}:{}/?join={join}", address(), listener.local_addr().map_err(failed)?.port()), Some(listener))
-                }
-            };
+            // on the host's own computer: a second listener, on every interface
+            let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.map_err(failed)?;
+            let join = secret();
+            let link = format!("http://{}:{}/?join={join}", address(), listener.local_addr().map_err(failed)?.port());
             {
                 let mut inner = app.live.inner.lock().unwrap();
                 inner.join = Some(join);
                 inner.link = Some(link.clone());
             }
-            if let Some(listener) = listener {
-                let router = crate::server::router(app.clone());
-                tokio::spawn(async move { axum::serve(listener, router).await });
-            }
-            app.live.announce(&app);
+            let router = crate::server::router(app.clone());
+            tokio::spawn(async move { axum::serve(listener, router).await });
             link
         }
     };
+    let opened = !std::mem::replace(&mut app.live.inner.lock().unwrap().open, true);
+    if opened {
+        attendance::note(&app.root, json!({ "kind": "class", "on": true }));
+        app.live.announce(&app);
+    }
     if app.public.is_some() {
-        return Ok(link);
+        let list = match attendance::roster(&app.root).len() {
+            0 => format!("Any four digits are taken: there is no class list yet ({}, an ID at the start of each line).", attendance::ROSTER),
+            listed => format!("It must be one of the {listed} on the class list ({}).", attendance::ROSTER),
+        };
+        return Ok(format!("{link}\nClass is in session. This link is the same every class, and lets people in only until you end class. Each gives a four-digit ID first. {list}"));
     }
     let port: u16 = link.rsplit(':').next().and_then(|rest| rest.split('/').next()).and_then(|port| port.parse().ok()).unwrap_or(0);
     // A firewall that blocks peel lets the connection open and then drops it,
@@ -378,6 +451,52 @@ pub async fn share(State(app): State<Arc<App>>) -> Result<String, (StatusCode, S
         return Ok(format!("{link}\nThis computer's firewall is refusing connections to peel, so the link will not open yet. On a Mac: System Settings › Network › Firewall › Options, set peel to \"Allow incoming connections\". On this computer itself, http://localhost:{port}/?join=… works meanwhile."));
     }
     Ok(link)
+}
+
+/// Close the session: the link lets nobody in, and every guest is sent
+/// home, their cookie no good and their proposals forgotten. For the
+/// public this ends class.
+pub async fn close(State(app): State<Arc<App>>) {
+    let driving = {
+        let mut inner = app.live.inner.lock().unwrap();
+        if !std::mem::replace(&mut inner.open, false) {
+            return;
+        }
+        inner.secrets.retain(|_, id| *id == 0);
+        inner.here.retain(|id, _| *id == 0);
+        inner.ids.clear();
+        inner.fork = None;
+        inner.proposals.clear();
+        inner.bonuses.clear();
+        inner.asking = None;
+        inner.revision += 1;
+        inner.driver.as_u64().is_some_and(|driver| driver != 0)
+    };
+    app.live.over.send_modify(|closed| *closed += 1);
+    attendance::note(&app.root, json!({ "kind": "class", "on": false }));
+    // a guest who was driving leaves the wheel to the host
+    if driving { app.live.drive(&app, json!(0), true) } else { app.live.announce(&app) }
+}
+
+/// A guest corrects the ID they gave at the door (POST /api/id?id=1234): a typo.
+pub async fn identify(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Query(params): Query<HashMap<String, String>>) -> Result<(), (StatusCode, String)> {
+    let refuse = |why: &str| (StatusCode::FORBIDDEN, why.to_owned());
+    let id = params.get("id").map_or("", String::as_str);
+    attendance::enrolled(&app.root, id).map_err(refuse)?;
+    {
+        let mut inner = app.live.inner.lock().unwrap();
+        let (was, corrections) = inner.ids.get_mut(&me.0).ok_or(refuse("An ID is given at the door."))?;
+        if *was == id {
+            return Ok(());
+        }
+        if *corrections >= CORRECTIONS {
+            return Err(refuse("That is one correction too many: ask your instructor."));
+        }
+        (*was, *corrections) = (id.to_owned(), *corrections + 1);
+        inner.revision += 1;
+    }
+    attendance::note(&app.root, json!({ "kind": "here", "id": id }));
+    Ok(())
 }
 
 impl Inner {

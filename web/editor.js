@@ -14,7 +14,10 @@
 // In a live session (live.js) only the driver's editor can be typed in.
 // The driver's moves and edits go out as they happen, and everyone else's
 // editor follows: follow(view), apply(edit), and writable() when the wheel
-// changes hands. In a fork a guest writes a copy of the forked file that
+// changes hands. Where the driver is is drawn there too, since a
+// follower's own cursor shows only while their editor has the keyboard:
+// the driver's cursor and selection, and pointed(point), where the
+// driver's mouse is in the text, which is what they point with. In a fork a guest writes a copy of the forked file that
 // is theirs alone: propose(path, fork) frees it, all of it or only the
 // fork's hole, what they type goes to the host as their proposal and
 // never to the disk, and rejoin() gives the copy up for the file.
@@ -51,6 +54,7 @@ const HOLE_ONLY = { value: "Only the marked hole is yours to write." };
 
 export function writable() {
   const file = files.get(active);
+  if (live.leading() || live.proposing()) for (const draw of Object.values(theirs)) draw([]); // nobody's moves to show here
   const mine = active && live.proposing() === active && (!file?.hole || inHole(file, editor.getSelection()));
   editor.updateOptions({ readOnly: !(live.driving() || mine) || Boolean(file?.binary), readOnlyMessage: file?.hole ? HOLE_ONLY : undefined });
 }
@@ -85,16 +89,56 @@ function fill(file, changes) {
 const proposal = (file) => (file.hole ? file.hole.text : file.model.getValue());
 export const proposed = (path) => files.get(path)?.proposed && live.send({ propose: proposal(files.get(path)) });
 
-// Where the one the others watch is: the file, and the selection as Monaco's four numbers.
-const view = () => live.leading() && live.send({ view: { file: active, selection: active && Object.values(editor.getSelection()).slice(0, 4) } });
+// Where the one the others watch is: the file, the selection as Monaco's
+// four numbers, and the end of it their cursor is at.
+function view() {
+  const selection = active && editor.getSelection();
+  if (live.leading()) live.send({ view: { file: active, selection: selection && Object.values(selection).slice(0, 4), cursor: selection && [selection.positionLineNumber, selection.positionColumn] } });
+}
 
-export async function follow({ file, selection }) {
+// Decorations that are in one model at a time: draw(list) puts them in the
+// file shown and takes the last ones out of wherever they were.
+function marks() {
+  let model = null;
+  let ids = [];
+  return (decorations) => {
+    const now = editor.getModel();
+    if (model !== now && model && !model.isDisposed()) model.deltaDecorations(ids, []);
+    if (model !== now) ids = [];
+    model = now;
+    if (now) ids = now.deltaDecorations(ids, decorations.filter(Boolean));
+  };
+}
+// The one the others watch, as a follower's editor shows them (.their-… in style.css).
+const theirs = { cursor: marks(), pointer: marks() };
+const spot = (position) => ({ range: monaco.Range.fromPositions(position), options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } });
+
+export async function follow({ file, selection, cursor }) {
   if (!file) return;
   if (file !== active) await show(file).catch(() => {}); // a guest cannot open every file
   if (file !== active || !selection) return;
-  const range = new monaco.Selection(...selection);
-  editor.setSelection(range);
+  const range = new monaco.Range(...selection);
+  const at = editor.getModel().validatePosition({ lineNumber: (cursor ?? selection.slice(2))[0], column: (cursor ?? selection.slice(2))[1] });
+  editor.setSelection(monaco.Selection.fromRange(range, at.equals(range.getStartPosition()) ? monaco.SelectionDirection.RTL : monaco.SelectionDirection.LTR));
   editor.revealRangeInCenterIfOutsideViewport(range);
+  const caret = spot(at);
+  caret.options.beforeContentClassName = "their-cursor";
+  theirs.cursor([!range.isEmpty() && { range, options: { className: "their-selection" } }, caret]);
+}
+
+// Where their mouse is in the text, `at` as [line, column], or null when it
+// is nowhere in it: an arrow there, and the word under it marked. It is
+// what they point with, so it is brought into view.
+export async function pointed({ file, at }) {
+  if (file && at && file !== active) await show(file).catch(() => {});
+  if (file !== active || !at) return theirs.pointer([]);
+  const model = editor.getModel();
+  const position = model.validatePosition({ lineNumber: at[0], column: at[1] });
+  const word = model.getWordAtPosition(position);
+  const arrow = spot(position);
+  arrow.options.beforeContentClassName = "their-pointer";
+  theirs.pointer([word && { range: new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn), options: { className: "their-word" } }, arrow]);
+  editor.revealPositionInCenterIfOutsideViewport(position);
 }
 
 // The driver's edit, as Monaco reported it there: offsets into the text before it.
@@ -185,6 +229,22 @@ export async function startEditor(onChange) {
   });
   bindParedit(monaco, editor);
   bindEmacs(monaco, editor, { onSave: flush });
+  // The mouse of the one the others watch is what they point with: where it
+  // is in the text goes out, and goes again as the text scrolls under it.
+  // Typing puts it away, as a computer does its pointer.
+  let mouse = null; // the last mouse event over the text
+  let aimed = "null";
+  const { CONTENT_TEXT, CONTENT_EMPTY } = monaco.editor.MouseTargetType;
+  const aim = (target) => {
+    const at = target?.position && [CONTENT_TEXT, CONTENT_EMPTY].includes(target.type) ? [target.position.lineNumber, target.position.column] : null;
+    if (!live.leading() || String(at) === aimed) return;
+    aimed = String(at);
+    live.send({ point: { file: active, at } });
+  };
+  editor.onMouseMove(({ event, target }) => { mouse = event.browserEvent; aim(target); });
+  editor.onMouseLeave(() => { mouse = null; aim(null); });
+  editor.onDidScrollChange(() => mouse && aim(editor.getTargetAtClientPoint(mouse.clientX, mouse.clientY)));
+  editor.onKeyDown(() => { mouse = null; aim(null); });
   editor.onDidChangeCursorSelection((event) => {
     view();
     if (files.get(active)?.hole) writable(); // theirs to type in only while the cursor is in the hole

@@ -4,16 +4,21 @@
 //! reads no dotfile (server.rs guard), and Submit leaves `.peel` out of
 //! all but the journal.
 //!
+//!   {"kind":"class","on":bool,"t":…}                          the host opened the session, or closed it: class began, or ended
 //!   {"kind":"fork","fork":F,"file":…,"t":…}                   the host forked: a question was asked
-//!   {"kind":"here","id":I,"t":…}                              a guest gave their four-digit ID
+//!   {"kind":"here","id":I,"t":…}                              a guest came in with their four-digit ID, or corrected it
 //!   {"kind":"answer","id":I,"fork":F,"file":…,"t":…}          their first proposal in the fork F
 //!   {"kind":"bonus","id":I,"fork":F,"file":…,"on":bool,"text":…,"t":…}   the host marked it, or unmarked it
 //!
 //! F is the time the fork began, which tells one fork from the next. An ID
-//! is what a guest typed: four digits the instructor can match to a
-//! student and nobody else can. It is taken on trust, as a sign-in sheet
-//! is. The only words of a guest's kept here are a proposal the host
+//! is what a guest typed at the door: four digits the instructor can match
+//! to a student and nobody else can. It is taken on trust, as a sign-in
+//! sheet is. The only words of a guest's kept here are a proposal the host
 //! chose to mark.
+//!
+//! The class list, when there is one, is ROOT/.peel/roster: an ID at the
+//! start of each line, and after it whatever the instructor likes. Then
+//! only those IDs come in. With no list, or none in it, any four digits do.
 
 use crate::journal;
 use serde_json::Value;
@@ -21,6 +26,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const FILE: &str = ".peel/attendance.jsonl";
+pub const ROSTER: &str = ".peel/roster";
+
+fn is_id(word: &str) -> bool {
+    word.len() == 4 && word.bytes().all(|digit| digit.is_ascii_digit())
+}
+
+/// The IDs on the class list: none when there is no list.
+pub fn roster(root: &Path) -> BTreeSet<String> {
+    let list = std::fs::read_to_string(root.join(ROSTER)).unwrap_or_default();
+    list.lines().filter_map(|line| line.split_whitespace().next()).filter(|word| is_id(word)).map(str::to_owned).collect()
+}
+
+/// Whether `id` may come in: four digits, and on the class list when
+/// there is one. Else what to tell whoever gave it.
+pub fn enrolled(root: &Path, id: &str) -> Result<(), &'static str> {
+    if !is_id(id) {
+        return Err("An ID is four digits.");
+    }
+    let roster = roster(root);
+    if roster.is_empty() || roster.contains(id) { Ok(()) } else { Err("That ID is not on the class list.") }
+}
 
 pub fn note(root: &Path, event: Value) {
     let _ = journal::record(root, FILE, event);

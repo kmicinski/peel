@@ -53,15 +53,29 @@ Comments say why, in plain sentences.
   draws them; the one thing it changes is the file, through `replace`, by
   the host's click. A proposal is a stranger's text: it is drawn as text
   nodes (`code`), never as markup.
+- **A guest is in only while the session is open.** `Live::admit` is the
+  one way a guest's cookie is made, and it refuses while the session is
+  closed. `live::close` takes every guest's cookie back and moves
+  `Live::over`, which ends their connections: anything new that a guest
+  holds open (a WebSocket, a stream) must watch `over` as `live::connect`
+  and `pty::attach` do, and check `admitted` after subscribing. Served
+  for the public that is class time: Begin class and End class.
+- **For the public, nobody is let in without an ID.** The door (`door` in
+  `src/server.rs`) is the only page served without a cookie, and it
+  stands alone: no asset of the editor goes to someone not yet in. The
+  cookie is made once `attendance::enrolled` takes the ID: four digits,
+  and on the class list (`.peel/roster`) when that lists any. No list of
+  IDs is ever in the code.
 - **Served for the public (`--public`), guests have no names.** The server
   refuses a guest's `name`, and the page does not ask. A guest is known to
   the host by a four-digit ID and to other guests not at all: the ID is
-  never in what every page hears (`announce`), only in `/api/proposals`.
+  never in what every page hears (`announce`), only in `/api/proposals`
+  and in what the guest's own page is told (`you`).
   What is stored of a guest is in `src/attendance.rs`, and its header is
   the whole list: their ID, that they answered a fork, and a proposal the
   host marked for a bonus. Nothing else a guest writes may reach the disk
   except by the host's hand, and what does is bounded per guest
-  (`CORRECTIONS`, one `answer` a fork) and per run (`GUESTS`).
+  (`CORRECTIONS`, one `answer` a fork) and per class (`GUESTS`).
 - **The disk is the truth.** Files save 400 ms after an edit and reload when
   their modification time changes (`reload`). A follower's copy is brought
   up to date by the driver's relayed edits for speed and by `reload` for
@@ -70,8 +84,19 @@ Comments say why, in plain sentences.
 - **`guard` in `src/server.rs` is all a guest may do.** A new route is
   host-only until it is added there. Guests never read a path with a
   component starting with `.`; `state` filters the tree the same way.
-- **Terminals take input from the host only** (`pty::attach`), whoever is
-  driving: a guest who could type in one could run anything.
+- **Terminals are the host's, and the driver's while they drive.** A guest
+  starts a command only while driving (`guard`), never a bare shell, and
+  types only in the terminal they started (`pty::attach`); `Live::drive`
+  stops what a guest started when the wheel is no longer theirs. That
+  bounds who runs and for how long, not what: the command is the page's
+  to send, so a guest who drives can run anything. Nothing else may let a
+  guest run: not a guest in a fork, not one who is only watching.
+- **What a follower is shown of the leader is drawn, never taken as
+  theirs.** The leader's cursor, selection and mouse (`follow` and
+  `pointed` in `web/editor.js`) are decorations in the follower's editor,
+  kept in one model at a time (`marks`) and cleared when the page leads or
+  forks. A `point` is relayed like a `view`, from the one the others watch
+  only, and is not kept: there is one for every move of the mouse.
 - **Requests are authenticated by cookie and checked against Origin.** The
   cookie name carries the port; cookies ignore ports, so two instances would
   otherwise clash.
@@ -122,4 +147,6 @@ Comments say why, in plain sentences.
 no substitute for seeing the page. For the static edition, serve `web/` with
 anything (`python3 -m http.server -d web 7353`) and open it on `localhost`. For a live-session change, open the
 join link in a second window (use `localhost` for one and `127.0.0.1` for
-the other, so their cookies stay apart).
+the other, so their cookies stay apart). For the class's door, run
+`PEEL_TOKEN=… cargo run -- demo --no-open --public http://127.0.0.1:7352`
+and open the link Begin class gives in a private window.
