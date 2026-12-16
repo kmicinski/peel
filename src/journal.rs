@@ -123,7 +123,8 @@ fn context(root: &Path, session: &Value) -> String {
             format!("Peel: the person has {file} open, with {place}:\n```\n{text}\n```")
         });
     }
-    if let Some(command) = session["ran"]["command"].as_str() {
+    // a question about a proposal is a run of Claude too, and is not for this conversation to hear of
+    if let Some(command) = session["ran"]["command"].as_str().filter(|command| !command.contains("PEEL_ABOUT=")) {
         lines.push(format!("Peel: the last thing they ran was `{command}`, which exited {}.", session["ran"]["code"]));
     }
     lines.join("\n")

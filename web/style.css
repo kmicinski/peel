@@ -363,6 +363,7 @@ footer .switch.on { color: var(--blue); font-weight: 600; }
 .review .why { flex: 1; min-width: 0; color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .review .none { color: var(--muted); font-style: italic; }
 .review button { flex: none; padding: 0 8px; font-size: 11px; line-height: 17px; }
+.review button:disabled { opacity: 0.55; cursor: default; }
 .review button.accept { background: var(--green); border-color: var(--green); color: #fdf6e3; }
 .review .q, .review .a { padding: 2px 24px 2px 8px; margin-left: 6px; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--violet) 4%, var(--page)); }
 .review .q { color: var(--violet); border-left: 2px solid var(--violet); }

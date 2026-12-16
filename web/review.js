@@ -79,8 +79,8 @@ export function hear(event, replayed = false) {
   const last = piece?.thread.at(-1);
   const act = {
     propose() {
-      if (!ID.test(event.id) || typeof event.old !== "string" || typeof event.new !== "string") return;
-      const made = { id: event.id, file: event.file, line: event.line, old: lines(event.old), above: event.above ?? [], below: event.below ?? [], session: event.session };
+      if (proposal || !ID.test(event.id) || ![event.file, event.old, event.new].every((text) => typeof text === "string")) return;
+      const made = { id: event.id, file: event.file, line: Number(event.line) || 1, old: lines(event.old), above: [event.above ?? []].flat().map(String), below: [event.below ?? []].flat().map(String), session: event.session };
       made.pieces = differences(made.old, lines(event.new)).map((run, n) => ({ of: made, n, start: run.start, end: run.end, added: run.lines, thread: [] }));
       if (!made.pieces.length) return;
       proposals.set(made.id, made);
@@ -124,6 +124,7 @@ function place(proposal, model) {
     const gone = piece.end - piece.start;
     if (piece.state === "accept") grown += piece.added.length - gone;
     if (piece.state) continue;
+    piece.anchor = null;
     const from = proposal.above.length + piece.start + grown; // where its lines are in `now`
     const round = (at) => {
       for (let i = 0; i < gone; i++) if (!alike(from + i, at + i)) return -1;
@@ -183,6 +184,7 @@ function settle(piece, kind, line = lineOf(piece)) {
 // Answers whether it went in.
 async function accept(piece) {
   if (!live.driving()) return void ask({ placeholder: "Take the wheel to accept this", note: "Only the driver changes the file. Take the wheel, then accept." });
+  if (!range(piece) || !intact(piece)) return void draw(); // the file changed under the button
   const [where, text, line] = edit(piece);
   await replace(piece.of.file, text, where);
   settle(piece, "accept", line);
@@ -199,7 +201,7 @@ async function rejectAll() {
 async function question(piece) {
   const { id, session, old } = piece.of;
   const text = await ask({ placeholder: "Ask Claude about these lines, before they go in", note: "Claude answers here beside them, and nothing is put in the file. The question and the answer are kept under AI usage." });
-  if (!text || waiting) return;
+  if (!text) return;
   const entry = { q: text };
   piece.thread.push(waiting = entry);
   draw();
@@ -273,7 +275,8 @@ function drawPiece(piece) {
     h("span", { className: `why${fits && why ? "" : " none"}` }, !fits ? "These lines have changed since Claude proposed this: it no longer fits." : why ?? "Claude has not said why yet."),
     fits && button("Accept", () => accept(piece), "accept", "Put these lines in the file. Undo takes them back."),
     button("Reject", () => settle(piece, "reject"), "", "Leave the file as it is"),
-    button(waiting ? "Asking…" : "Ask…", () => question(piece), "assistant ai", "Ask Claude about these lines before you decide: an excursion. Nothing is put in the file."));
+    // one question at a time: they share a terminal
+    Object.assign(button(waiting ? "Asking…" : "Ask…", () => question(piece), "assistant ai", "Ask Claude about these lines before you decide: an excursion. Nothing is put in the file."), { disabled: Boolean(waiting) }));
   const talk = piece.thread.flatMap((entry) => [
     h("div", { className: "q" }, entry.q),
     // a click folds an answer away to its first lines, and brings it back
