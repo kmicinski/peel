@@ -286,16 +286,21 @@ Claude is part of the editor:
   editor of everyone watching, to a file with a range of lines marked
   (`peel show FILE:FIRST-LAST`). The mark goes when you move.
 - **Claude is a passenger until you hand it the wheel.** It can read,
-  explain and run commands, but a change to a file is refused unless Claude
-  is driving. **Let Claude drive** hands it over; **Take the wheel** takes
-  it back. While Claude drives, your editor follows its edits.
+  explain and run commands, but while you hold the wheel a change it makes
+  to a file is not made: it comes to you as a proposal, to review where it
+  would land ([below](#reviewing-what-claude-proposes)). **Let Claude
+  drive** hands it over, and its changes then land as it makes them;
+  **Take the wheel** takes it back. While Claude drives, your editor
+  follows its edits.
 - **AI can be switched off.** The **AI** switch in the status bar writes
   `"ai": false` to the project's `peel.json`, so it travels with the
   project: hand out an assignment with it off. Off, the Claude buttons go,
   and Claude Code started from Peel refuses every prompt.
 - **Everything is journaled** in `.peel/ai-usage.jsonl`: each change of
   driver, each prompt (and the lines selected as it was asked), Claude's
-  answer, each file it changed (with line counts), each command it ran,
+  answer, each file it changed (with line counts), each change it
+  proposed (with its reason, what you asked about it, and whether you
+  accepted it), each command it ran,
   the lines it highlighted, and each time AI was switched on or off. Text pasted in from outside the editor is recorded by size,
   not content, since that is the only trace AI used elsewhere leaves.
 
@@ -309,6 +314,47 @@ and changed. A line that names lines of code goes to them, marked.
 student who wants to defeat it can, by running Claude outside Peel or
 editing `peel.json`, and both leave a visible hole in the record. Its job
 is to make honest use easy to show.
+
+### Reviewing what Claude proposes
+
+Ask Claude for a change while you hold the wheel, and nothing lands in
+the file. The change appears in the editor, where it would go, in
+**pieces**: each run of lines it would change is one. The lines a piece
+would take out are tinted red, the lines it would bring in are shown
+under them in green, and over them is **Claude's reason for those
+lines**: what they do, and why this way. Claude is asked for one small
+change per idea, and for a reason for each, and cannot finish its turn
+without giving it.
+
+Each piece has three buttons.
+
+- **Accept** puts those lines in the file. It is your own edit: undo
+  takes it back, and the people watching see it as they see your typing.
+  You must hold the wheel.
+- **Reject** leaves the file as it is.
+- **Ask…** is an excursion: a question about that piece, before it goes
+  in. "Why this and not a loop?" "What does this line do?" Claude answers
+  beside the piece, you can ask again, and nothing is put in the file. It
+  is answered by a copy of the conversation that proposed the change
+  (`claude -p --resume … --fork-session`, in the **Ask Claude** terminal),
+  so that conversation is not interrupted and does not hear of it. Click
+  an answer to fold it away.
+
+A bar over the editor says how many pieces are waiting, here and in other
+files, with **‹ ›** to step through them (`F7`, `Shift-F7`), **Accept all
+here** and **Reject all**. A file Claude would make is offered first: say
+yes and it is made, empty, with its lines to review like any others. If
+you change the lines a piece would replace, it says it no longer fits and
+can only be rejected; ask Claude again. Edit anywhere else and the pieces
+keep their places.
+
+With your next prompt Claude is told what you accepted and what you
+rejected. Every step is in the journal, so **AI usage** shows what was
+proposed, why, what you asked, and what went in; and the review is that
+journal replayed, so reloading the page, or opening the project again,
+finds the pieces still waiting.
+
+Only the host reviews: guests see what you accept, as your edit.
 
 ## In the browser
 
@@ -349,6 +395,7 @@ src/lsp.rs       language servers, carried to the page
 src/live.rs      the session: people, the driver, the link to join, a fork's proposals
 src/attendance.rs  who was here, what they answered, what earned a bonus; the CSV
 src/journal.rs   the journal, and Claude Code's hook
+src/review.rs    Claude's changes kept as proposals: their reasons, and questions about them
 web/api.js       the seam: the server's API, or browser.js
 web/browser.js   Peel with no server: files, terminals, programs in the page
 web/programs/    what runs in a page: python.js (Pyodide), racket.js, puffin.js
@@ -360,6 +407,7 @@ web/main.js      the page, wired up        web/editor.js  Monaco, tabs, followin
 web/dock.js      terminal tabs             web/files.js   the explorer
 web/live.js      the session, in the page  web/usage.js   the AI usage panel
 web/solutions.js a fork's proposals, gathered and counted where the host points
+web/review.js    Claude's proposals in the editor: accept, reject, or ask first
 web/emacs.js, paredit.js, sexp.js          Emacs keys and structured editing
 web/zip.js       a zip, written in the page
 web/vendor/      Monaco and xterm.js (web/vendor.sh fetches them), Puffin's
@@ -382,6 +430,12 @@ carries it inside the binary.
   plays GitHub's part).
 - Claude in the browser edition: Claude Code needs a computer to run on.
 - A way to end a live session without stopping `peel`.
+- Guests watching a review. Only the host's page draws Claude's
+  proposals; the class sees the terminals, and each piece as it is
+  accepted.
+- Accepting part of a piece, and keys for Accept and Reject. A change to
+  a notebook, or to a file outside the project, is refused as before and
+  is no proposal.
 - IDs the server can check. A guest types any four digits: a list of the
   class's IDs to hold them to would catch a typo and a borrowed number.
 - Guests running their own proposal in a fork: the page could, with the

@@ -103,12 +103,31 @@ Comments say why, in plain sentences.
 - **The journal is append-only**, one JSON object per line. `live::tail`
   sends each new line to every page, which is how the pages learn what
   Claude did. Change a line's shape in `journal.rs` and `web/usage.js`
-  together.
+  together; a proposal's lines in `src/review.rs`, `web/review.js` and
+  `web/usage.js` together.
 - **What `peel hook` prints, Claude reads.** It prints on purpose at the
-  start of a session (how Peel works, how to highlight) and with each prompt
-  (what is on screen), and nothing otherwise. It exits 0 except to refuse
-  (exit 2): an edit while Claude is not driving, and everything while the
-  project's `peel.json` says `"ai": false`.
+  start of a session (how Peel works, how to propose and to highlight) and
+  with each prompt (what is on screen, and what became of its proposals;
+  in an excursion, the piece and the question instead), and nothing
+  otherwise. It exits 0 except to refuse (exit 2): an edit while Claude is
+  not driving, which it keeps as a proposal; a stop while a proposal of
+  that conversation has no reason (once: `stop_hook_active`); any edit in
+  an excursion; and everything while the project's `peel.json` says
+  `"ai": false`.
+- **A proposal of Claude's reaches the file only by the host's hand.** The
+  hook writes it to the journal and nowhere else. `web/review.js` reads
+  the journal and draws; what it changes is the file, through `replace`,
+  by the host's click and only while the host drives (and a file Claude
+  would make, which it makes empty when the host says to). So one writer
+  still holds. Proposals are drawn in the host's page only. A proposal is
+  text from outside: it is drawn as text nodes, and the two names taken
+  from it into a command (`ID`, `SESSION`) are checked first, since a
+  journal travels with its project.
+- **The review is the journal replayed.** `hear` in `web/review.js` takes
+  each line as it is written and every line again when the page loads, and
+  the page hears its own lines come round: each step must leave things as
+  they were when taken twice. A piece is placed by its own lines and the
+  lines round them (`place`), then kept in place by a decoration.
 - **The static edition has no server, and must not grow one.** `web/` is
   served as files. Student work stays in the browser and goes only where
   the student sends it: GitHub with their own token, and the Rust
@@ -147,6 +166,10 @@ Comments say why, in plain sentences.
 no substitute for seeing the page. For the static edition, serve `web/` with
 anything (`python3 -m http.server -d web 7353`) and open it on `localhost`. For a live-session change, open the
 join link in a second window (use `localhost` for one and `127.0.0.1` for
-the other, so their cookies stay apart). For the class's door, run
+the other, so their cookies stay apart). For Claude's proposals without
+Claude, give the hook what Claude Code would, with the page open:
+`echo '{"hook_event_name":"PreToolUse","tool_name":"Edit","session_id":"s","tool_input":{"file_path":"/ABSOLUTE/demo/python/shapes.py","old_string":"pi * radius**2","new_string":"pi * radius * radius"}}' | peel hook /ABSOLUTE/demo SESSION-FILE`
+(the session file is `peel-PORT-session.json` in the temp directory), then
+`peel why /ABSOLUTE/demo ID "…"` with the ID it answers. For the class's door, run
 `PEEL_TOKEN=… cargo run -- demo --no-open --public http://127.0.0.1:7352`
 and open the link Begin class gives in a private window.

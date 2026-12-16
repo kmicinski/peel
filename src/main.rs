@@ -41,8 +41,9 @@ wheel.
 
 peel hook ROOT DRIVER is a Claude Code hook: it records the prompt or
 change on its standard input in ROOT/.peel/ai-usage.jsonl, and refuses a
-change to a file unless Claude is driving. The editor's Claude button sets
-it up; you do not run it yourself.";
+change to a file unless Claude is driving, keeping it for you to review in
+the editor. The editor's Claude button sets it up; you do not run it
+yourself.";
 
 struct Options {
     target: String,
