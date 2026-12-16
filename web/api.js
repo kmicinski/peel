@@ -5,6 +5,8 @@
 // knows which it is, except to leave out what only one of them has.
 // Paths are relative to the project, with `/` between the parts.
 
+import { shell } from "./shell.js";
+
 const url = (route, params = {}) => `api/${route}?${new URLSearchParams(params)}`;
 
 async function request(route, params, options) {
@@ -13,20 +15,32 @@ async function request(route, params, options) {
   return response;
 }
 
+// The terminals that are this page's alone (shell.js), beside the session's.
+const own = shell(() => server.changed());
+
 const server = {
   local: true,
-  socket: (route, params) => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/${url(route, params)}`),
-  terminal: (method, params) => request("pty", params, { method }),
+  socket: (route, params) => (route === "pty" && own.has(params.name) ? own.socket(params.name)
+    : new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/${url(route, params)}`)),
+  // A terminal is the session's: the server runs it and everyone sees it.
+  // Started with `work` (files, as shell.js takes them) it is this page's
+  // alone, run in the page among those files: how a guest who is not
+  // driving runs their own, on their own machine.
+  terminal: async (method, params, work) => (method === "POST" && work ? own.start(params, work)
+    : method === "DELETE" && own.has(params.name) ? own.stop(params.name) : request("pty", params, { method })),
+  // the page's own terminals, described as the session's are; changed() is called when they change
+  own: own.list,
+  changed() {},
   // open the session to others: answers the link to join by, and under it anything to say of it
   share: () => request("share", {}, { method: "POST" }).then((response) => response.text()),
   // close it: the link lets nobody in, and every guest is out
   unshare: () => request("share", {}, { method: "DELETE" }),
   // a guest corrects the four-digit ID they gave at the door; refused with the reason
   identify: (id) => request("id", { id }, { method: "POST" }),
-  // what guests have proposed in a fork, for the host: { revision, proposals: [[guest, who, text, bonus]] },
+  // what guests have submitted in a fork, for the host: { revision, proposals: [[guest, who, text, bonus]] },
   // the proposals left out when `since` is still the revision
   proposals: (since = "") => request("proposals", { since }).then((response) => response.json()),
-  // the fork a guest is in: { file, hole, base, started, proposal }, or null
+  // the fork a guest is in: { file, hole, base, prompt, started, proposal, submitted }, or null
   fork: () => request("fork").then((response) => response.json()),
   // the host marks guest's proposal for a bonus, or unmarks it
   bonus: (guest, on) => request("bonus", { guest, on }, { method: "POST" }),
@@ -45,5 +59,7 @@ const server = {
 
 // only peel answers this with JSON: a static host has no such page
 const served = await fetch(url("state")).then((response) => response.headers.get("content-type") === "application/json", () => false);
+// peel sends the page isolated itself (src/server.rs asset): of isolate.js it wants only what Safari needs to run Python
+if (served) navigator.serviceWorker?.register(new URL("isolate.js?cdn", import.meta.url)).catch(() => {});
 
 export const api = served ? server : (await import("./browser.js")).browser;

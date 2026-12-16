@@ -27,8 +27,8 @@ use crate::live::{self, Live, Me};
 use crate::{journal, lsp, pty};
 use axum::body::Bytes;
 use axum::extract::{Extension, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, ETAG, HOST, HeaderName, IF_NONE_MATCH, LOCATION, ORIGIN, SET_COOKIE};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{AppendHeaders, Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -66,12 +66,11 @@ pub fn failed(error: impl std::fmt::Display) -> Failure {
     (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
 }
 
-// The page, in the binary. Not the languages built to run in a page
-// (Racket's is 87 MB): here the real ones run, in a terminal.
+// The page, in the binary, with the languages built to run in a page
+// (Racket's is 87 MB): a guest who is not driving runs their own there,
+// on their own machine and not this one (web/shell.js).
 #[derive(rust_embed::RustEmbed)]
 #[folder = "web/"]
-#[exclude = "vendor/racket/*"]
-#[exclude = "vendor/puffin/*"]
 struct Web;
 
 pub fn router(app: Arc<App>) -> Router {
@@ -190,16 +189,32 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
     }
 }
 
-async fn asset(uri: Uri) -> Response {
+/// A file of the page. It is sent "cross-origin isolated" (the two
+/// policies below), which a browser demands before a page may share memory
+/// between its threads: Racket in the page does (web/programs/racket.js).
+async fn asset(me: Option<Extension<Me>>, headers: HeaderMap, uri: Uri) -> Response {
     let path = match uri.path().trim_start_matches('/') {
         "" => "index.html",
         path => path,
     };
-    match Web::get(path) {
-        // no-cache: a newer peel must not be shown through an older page the browser kept
-        Some(file) => ([(CONTENT_TYPE, mime_guess::from_path(path).first_or_octet_stream().to_string()), (CACHE_CONTROL, "no-cache".to_owned())], file.data).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    let Some(file) = Web::get(path) else { return StatusCode::NOT_FOUND.into_response() };
+    let tag = format!("\"{}\"", file.metadata.sha256_hash().iter().take(12).map(|byte| format!("{byte:02x}")).collect::<String>());
+    // The host's page runs nothing in itself, and is not cut off from the
+    // page that opened it: slides open one Peel and send it each snippet
+    // (web/main.js peelOff), which a page isolated from them could not be found for.
+    let opener = if matches!(me, Some(Extension(Me(0)))) { "unsafe-none" } else { "same-origin" };
+    let policies = [
+        // no-cache: a newer peel must not be shown through an older page the
+        // browser kept. It asks each time, and is told when what it has will do.
+        (CACHE_CONTROL, "no-cache".to_owned()),
+        (ETAG, tag.clone()),
+        (HeaderName::from_static("cross-origin-opener-policy"), opener.to_owned()),
+        (HeaderName::from_static("cross-origin-embedder-policy"), "require-corp".to_owned()),
+    ];
+    if headers.get(IF_NONE_MATCH).and_then(|had| had.to_str().ok()).is_some_and(|had| had.trim_start_matches("W/") == tag) {
+        return (StatusCode::NOT_MODIFIED, policies).into_response();
     }
+    (policies, [(CONTENT_TYPE, mime_guess::from_path(path).first_or_octet_stream().to_string())], file.data).into_response()
 }
 
 /// The file that the parameter `key` names, which must lie inside the root.

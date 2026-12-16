@@ -19,11 +19,15 @@
 // the driver's cursor and selection, and pointed(point), where the
 // driver's mouse is in the text, which is what they point with. In a fork a guest writes a copy of the forked file that
 // is theirs alone: propose(path, fork) frees it, all of it or only the
-// fork's hole, what they type goes to the host as their proposal and
-// never to the disk, and rejoin() gives the copy up for the file.
+// fork's hole, what they type is kept by the server for them and never
+// reaches the disk, and rejoin() gives the copy up for the file. It is
+// their proposal, for the host to see, when they say so: submitProposal().
 // replace(path, text, range?) is the host putting a proposal into the
 // file, as one edit that undo takes back.
-//   proposed(path)      send this guest's proposal again, as it stands
+//   proposed(path)      send what this guest has written again, as it stands
+//   answer()            { text, submitted } of the fork this guest is in: what they
+//                       have, and what they last submitted (null: nothing yet); else null
+//   held(path)          the text of a file as this page has it, if it has it
 //   editor, monaco      Monaco's, for the status bar and commands
 
 import { api } from "./api.js";
@@ -88,6 +92,17 @@ function fill(file, changes) {
 
 const proposal = (file) => (file.hole ? file.hole.text : file.model.getValue());
 export const proposed = (path) => files.get(path)?.proposed && live.send({ propose: proposal(files.get(path)) });
+const forked = () => [files.get(live.proposing())].find((file) => file?.proposed);
+export const answer = () => forked() && { text: proposal(forked()), submitted: forked().submitted ?? null };
+// Done: what this guest has, as it stands, is their proposal. Nothing is until they say so.
+export function submitProposal() {
+  const file = forked();
+  if (!file) return;
+  clearTimeout(file.timer);
+  file.submitted = proposal(file);
+  live.send({ submit: file.submitted });
+}
+export const held = (path) => (files.get(path)?.binary === false ? files.get(path).model.getValue() : undefined);
 
 // Where the one the others watch is: the file, the selection as Monaco's
 // four numbers, and the end of it their cursor is at.
@@ -317,12 +332,13 @@ export async function show(path, line, column = 1) {
 
 // A fork of `path` began (src/live.rs GET /api/fork): this guest's copy of
 // it, from the file as it stood when the host forked, with what they had
-// proposed if they are coming back. With a hole, only the hole is theirs,
+// written, and submitted, if they are coming back. With a hole, only the hole is theirs,
 // and it is selected: the first key they type replaces what the host left there.
-export async function propose(path, { base, hole, proposal: had }) {
+export async function propose(path, { base, hole, proposal: had, submitted }) {
   const file = await show(path).then(() => files.get(path), () => null); // a guest cannot open every file
   if (!file) return;
   file.proposed = file.loading = true;
+  file.submitted = submitted ?? null;
   file.model.setValue(hole || had == null ? base : had);
   file.marks?.clear();
   file.hole = null;
@@ -351,6 +367,7 @@ export function rejoin() {
     file.marks?.clear();
     file.hole = null;
     file.proposed = false;
+    file.submitted = null;
     file.mtime = -1;
   }
   writable();

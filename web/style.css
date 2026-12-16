@@ -169,6 +169,15 @@ main { flex: 1; min-height: 0; display: flex; }
   border-bottom: 1px solid var(--border);
 }
 #dock-tabs { border-top: 1px solid var(--border); }
+/* the fork, said above the code: what is asked, and whether this guest has submitted */
+#task { display: flex; flex: none; align-items: center; gap: 10px; padding: 5px 12px; font-size: 13px; background: color-mix(in srgb, var(--blue) 10%, var(--page)); border-bottom: 1px solid var(--border); }
+#task[hidden] { display: none; }
+/* a guest in a one-file project has just the code */
+body.guest.snippet #files, body.guest.snippet #files-divider { display: none; }
+#task b { color: var(--blue); white-space: nowrap; }
+#task .asked { color: var(--strong); }
+#task .state { color: var(--muted); white-space: nowrap; }
+#task .state.done { color: var(--green); font-weight: 600; }
 .tab {
   display: flex;
   align-items: center;

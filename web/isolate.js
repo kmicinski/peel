@@ -12,7 +12,12 @@
 // CDN does not say: so what comes from there is fetched here, with CORS,
 // and handed on saying so.
 
+// Peel served by `peel` is isolated by the server's own headers, and
+// registers this as isolate.js?cdn: then the page's own site is left
+// alone, and only the last of that is done.
+
 const CDN = "https://cdn.jsdelivr.net";
+const own = !new URL(location.href).searchParams.has("cdn");
 
 addEventListener("install", () => skipWaiting());
 addEventListener("activate", (event) => event.waitUntil(clients.claim()));
@@ -20,7 +25,7 @@ addEventListener("activate", (event) => event.waitUntil(clients.claim()));
 addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin } = new URL(request.url);
-  if (origin !== location.origin && (origin !== CDN || request.method !== "GET")) return; // the browser's own business
+  if (origin === location.origin ? !own : origin !== CDN || request.method !== "GET") return; // the browser's own business
   event.respondWith(fetch(origin === CDN ? request.url : request).then((response) => {
     const headers = new Headers(response.headers);
     headers.set("Cross-Origin-Opener-Policy", "same-origin");

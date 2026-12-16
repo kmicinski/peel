@@ -4,8 +4,9 @@
 //   await connect()      resolves once the session is known
 //   live.me              who this page is: 0 is the host
 //   live.id              a guest's four-digit ID, where the session is a class (given at the door)
-//   live.session         { people: [[id, name]], driver, asking, link, open, terminals, fork, anonymous };
-//                        open says whether the link lets anyone in; fork is { file, hole, started, proposals } or null
+//   live.session         { people: [[id, name]], driver, asking, link, open, terminals, fork, peels, anonymous };
+//                        open says whether the link lets anyone in; fork is { file, hole, prompt, peel,
+//                        started, proposals, writing } or null; peels is the last fork's number
 //   live.proposing()     the path this page writes a copy of its own of, in a fork (a guest's), else null
 //   live.host()  live.driving()  live.name(id)
 //   live.leading()       this page is the one the others watch: the driver's, or the host's while Claude drives
@@ -20,7 +21,7 @@ let socket;
 export const live = {
   me: null,
   id: null,
-  session: { people: [], driver: 0, asking: null, link: null, open: false, terminals: [], fork: null, anonymous: false },
+  session: { people: [], driver: 0, asking: null, link: null, open: false, terminals: [], fork: null, peels: 0, anonymous: false },
   proposing: () => (live.me !== 0 && live.session.fork?.file) || null,
   on: { session() {}, view() {}, edit() {}, point() {}, journal() {}, over() {} },
   host: () => live.me === 0,
@@ -35,6 +36,7 @@ export const live = {
 export function connect() {
   return new Promise((resolve) => {
     socket = api.socket("live");
+    let last = null; // the view the server said on connecting, until the session is known
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
       if ("you" in message) {
@@ -45,10 +47,13 @@ export function connect() {
         // their ID the server has, from the door: kept here only to offer there next time
         live.id = message.id ?? null;
         if (live.id) localStorage.setItem("peel.id", live.id);
-        if (message.view) live.on.view(message.view);
+        last = message.view;
       } else if (message.session) {
         live.session = message.session;
         live.on.session();
+        // where the one the others watch was when this page came: not for that one, who is where they mean to be
+        if (last && !live.leading()) live.on.view(last);
+        last = null;
         resolve();
       } else if (message.over) {
         socket.onclose = null;

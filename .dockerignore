@@ -1,5 +1,3 @@
 target
 .git
 demo
-web/vendor/racket
-web/vendor/puffin

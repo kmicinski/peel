@@ -6,7 +6,7 @@
 import { api } from "./api.js";
 import { panel, terminal, terminals, toggleDock } from "./dock.js";
 import { ask, h, menu } from "./dom.js";
-import { apply, changedLine, close, editor, flush, follow, highlight, monaco, opened, pointed, propose, rejoin, reload, show, shown, startEditor, writable } from "./editor.js";
+import { answer, apply, changedLine, close, editor, flush, follow, held, highlight, monaco, opened, pointed, propose, rejoin, reload, show, shown, startEditor, submitProposal, writable } from "./editor.js";
 import { gitInfo, renderFiles } from "./files.js";
 import { fetched, forget, sync as syncGitHub } from "./github.js";
 import { commandsFor, LANGUAGES } from "./languages.js";
@@ -31,6 +31,11 @@ let serving = null; // lsp.js serve, of the file shown
 // The address says where the page is: ?project=DIRECTORY, a project opened
 // in the workspace; and ?gist=ID or ?repo=OWNER/NAME, one to fetch.
 const linked = new URLSearchParams(location.search);
+// and after its #, the file shown; or, arriving, a snippet to open
+// (peelOff). Read now: the page moves it as soon as it shows a file.
+const arriving = () => decodeURIComponent(location.hash.slice(1));
+const carried = (address) => /^peel=(.+)/.exec(address)?.[1];
+const arrived = arriving();
 // The project the page is in (enter): a directory of the workspace, whose
 // files are the ones listed and open; "" is the whole workspace. In a
 // browser every project is a workspace of its own already.
@@ -47,10 +52,16 @@ const ai = () => api.local && config.ai !== false;
 // ---- Drawing ------------------------------------------------------------
 
 function drawFiles() {
-  const key = JSON.stringify([state.files.map(([path]) => path), state.git, shown(), scope]);
+  const key = JSON.stringify([state.files.map(([path]) => path), state.git, shown(), scope, live.me, live.proposing()]);
   if (key === drawn) return;
   drawn = key;
-  renderFiles($("tree"), state.files.filter(([path]) => within(path)),
+  // a guest is not shown what makes a directory a problem, and has no list
+  // of files at all where there is one thing to look at: a project of one
+  // file (a snippet peeled off), or their own copy in a fork
+  // nor, in the list of the whole workspace, what was peeled off slides
+  const listed = state.files.filter(([path]) => within(path) && (live.host() || !(path.endsWith("peel.json") || (!scope && path.startsWith(`${PEELS}/`)))));
+  document.body.classList.toggle("snippet", Boolean(live.proposing()) || (Boolean(scope) && listed.filter(([path]) => !/\/$|peel\.json$/.test(path)).length === 1));
+  renderFiles($("tree"), listed,
     { skip: scope ? scope.split("/").length : 0, changes: gitInfo(state.git).changes, active: shown(), open: show, menu: fileMenu });
 }
 
@@ -86,17 +97,17 @@ function drawWheel() {
   const give = (who) => () => live.send({ drive: who });
   const host = live.host();
   $("wheel").replaceChildren(...(api.local ? [
-    h("span", { className: `driver${driver === "claude" ? " claude" : ""}`, title: live.proposing() ? "The class has forked: what you write here is your own, and goes to the host as your proposal. Nobody else sees it, and it is not kept." : "" },
-      live.proposing() ? (fork.hole ? "⑂ Fill in the marked hole: your proposal" : "⑂ Your own copy: propose a solution") : `🛞 ${live.driving() ? "You are" : `${live.name(driver)} is`} driving`),
+    h("span", { className: `driver${driver === "claude" ? " claude" : ""}`, title: live.proposing() ? "The class has forked: what you write here is your own. Nobody sees it until you submit it, then only the host does, and it is not kept." : "" },
+      live.proposing() ? `⑂ Peel ${fork.peel}: your own copy` : `🛞 ${live.driving() ? "You are" : `${live.name(driver)} is`} driving`),
     host && ai() && driver !== "claude" && button("Let Claude drive", () => { claude(); give("claude")(); }, "assistant"),
     host && driver !== 0 && button("Take the wheel", give(0)),
     host && asking !== null && asking !== driver && button(`Give ${live.name(asking)} the wheel`, give(asking)),
     // the session is open from one button to the other: served for the public, that is class
     host && button(open ? `● ${anonymous ? "In class" : "Live"} · ${people.length - 1} watching` : anonymous ? "Begin class" : "Go live", share, open ? "live" : ""),
-    host && open && !fork && shown() && Object.assign(button(selecting ? "⑂ Fork selection" : "⑂ Fork", startFork),
-      { title: "Everyone watching writes their own version: of what you have selected (a hole to fill: an expression, a function's body), or with nothing selected, of the whole file. Point at the code to see what they write." }),
-    host && fork && button(`⑂ ${fork.proposals} of ${people.length - 1} proposed`, proposals, "live"),
-    host && fork && button("Join", () => live.send({ fork: null })),
+    host && open && !fork && shown() && Object.assign(button(`⑂ Peel ${peel()}${selecting ? ": selection" : ""}`, startFork),
+      { title: "Peel this off as the class's next problem (a fork): everyone watching writes their own version, of what you have selected (the part they are to write: an expression, a function's body), or with nothing selected, of the whole file. You are asked what to tell them first. Point at the code to see what they submit." }),
+    host && fork && button(`⑂ Peel ${fork.peel} · ${fork.proposals} of ${people.length - 1} submitted`, proposals, "live"),
+    host && fork && Object.assign(button(`End Peel ${fork.peel}`, () => live.send({ fork: null })), { title: "Everyone joins you again. What they wrote is forgotten: put what you want to keep in the file first." }),
     host && open && Object.assign(button(anonymous ? "End class" : "Stop sharing", end),
       { title: "The link stops letting anyone in, and everyone watching is sent home. A fork's proposals are forgotten." }),
     !host && live.id && Object.assign(button(`ID ${live.id}`, identify), { title: "Not your ID? Correct it." }),
@@ -104,12 +115,35 @@ function drawWheel() {
   ] : []).filter(Boolean));
 }
 
-// Who runs things: the host, and the guest who is driving, for as long as they are (src/pty.rs).
+// The fork, said above the code: what is asked, and how far it has got.
+// A guest's copy is their proposal only once they submit it, and again
+// each time they have changed it since.
+function drawTask() {
+  const { fork, people } = live.session;
+  $("task").hidden = !fork;
+  if (!fork) return;
+  const mine = live.proposing() && answer();
+  const state = !mine ? [] : mine.submitted === null ? ["Not submitted yet", "Submit"] : mine.submitted === mine.text ? ["✓ Submitted"] : ["Changed since you submitted", "Submit again"];
+  $("task").replaceChildren(...[
+    h("b", {}, `⑂ Peel ${fork.peel}`),
+    h("span", { className: "asked" }, fork.prompt || (fork.hole ? "Write the marked part." : "Write your own version of this file.")),
+    h("span", { className: "spacer" }),
+    live.host() && h("span", { className: "state" }, `${fork.proposals} of ${people.length - 1} submitted${fork.writing ? ` · ${fork.writing} writing` : ""}`),
+    mine && h("span", { className: `state${state.length === 1 ? " done" : ""}` }, state[0]),
+    mine && state[1] && h("button", { className: "run", title: "Your instructor sees what you have written once you submit it. You can change it and submit again.", onclick: () => { submitProposal(); drawTask(); } }, state[1]),
+  ].filter(Boolean));
+}
+
+// Who runs things on the computer peel is on: the host, and the guest who
+// is driving, for as long as they are (src/pty.rs). Any other guest runs
+// their own in their page (shell.js), on their own machine: their copy,
+// in a fork.
 const runs = () => live.host() || live.driving();
+const commanded = () => (runs() ? commands : commands.here ?? {});
 
 function drawActions() {
-  const button = (label, kind, title, className = "") => commands[kind] && runs()
-    && h("button", { className, title: `${commands[kind]}  (${title})`, onclick: () => run(label, kind) }, label);
+  const button = (label, kind, title, className = "") => commanded()[kind]
+    && h("button", { className, title: `${commanded()[kind]}  (${title})${runs() ? "" : ", in your own browser"}`, onclick: () => run(label, kind) }, label);
   $("actions").replaceChildren(...[
     button("Run ▸", "run", "⌘↵", "run"), button("Test", "test", "⇧⌘↵"), button("REPL", "repl", "a session with this file loaded"),
   ].filter(Boolean));
@@ -119,12 +153,29 @@ function drawActions() {
 
 // ---- Commands -----------------------------------------------------------
 
+// The files a guest's own run is among: the project's as their page has
+// them, so their copy of a forked file and not the host's.
+const read = new Map(); // path -> [its modification time, its text], as last read for this
+async function mine() {
+  const near = under(commands.directory);
+  const listed = state.files.filter(([path]) => !path.endsWith("/")).sort(([a], [b]) => near(b) - near(a)).slice(0, 300);
+  const texts = new Map((await Promise.all(listed.map(async ([path, time]) => {
+    if (held(path) !== undefined) return [path, held(path)];
+    if (read.get(path)?.[0] !== time) read.set(path, [time, await api.read(path).catch(() => "\0")]);
+    return [path, read.get(path)[1]];
+  }))).filter(([, text]) => !text.includes("\0")));
+  return { list: () => [...texts.keys()], read: (path) => texts.get(path), write: (path, text) => texts.set(path, text) };
+}
+
 async function run(label, kind) {
-  if (!commands[kind] || !runs()) return;
-  await flush();
+  const here = !runs();
+  const command = commanded()[kind];
+  if (!command) return;
+  const name = label.replace(" ▸", "");
+  if (!here) await flush();
   // Run and Test leave you typing: their output is only to read
-  const started = terminal(label.replace(" ▸", ""), commands[kind], { directory: commands.directory, hint: commands.language?.install, focus: kind === "repl" });
-  started?.catch((error) => ask({ placeholder: `${label.replace(" ▸", "")} did not start`, note: error.message }));
+  const started = terminal(here ? `My ${name}` : name, command, { directory: commands.directory, hint: commands.language?.install, focus: kind === "repl", work: here ? await mine() : undefined });
+  started?.catch((error) => ask({ placeholder: `${name} did not start`, note: error.message }));
 }
 
 // Claude Code in a terminal, with the hooks that journal it, tell it what
@@ -145,12 +196,34 @@ async function switchAI(on) {
   drawWheel();
 }
 
-// Fork the file shown: the selection as a hole to fill, or with nothing selected all of it.
-let selecting = false; // whether the host has text selected, which is what ⑂ Fork would fork
-function startFork() {
+// A fork is a problem peeled off for the class, and is called by its
+// number in the session: Peel 1, Peel 2. A problem made ready beforehand
+// (a directory named …peel3, languages.js) keeps the number it was given;
+// any other is the one after the last.
+const peel = () => Number(/peel(\d+)$/i.exec(project())?.[1]) || live.session.peels + 1;
+
+// Fork the file shown: the selection as the part to write (a hole), or
+// with nothing selected the lines its peel.json names, or all of it. The
+// host is told which it will be, and asked what to tell the class: what
+// its peel.json says, unless they say otherwise, which may be nothing.
+let selecting = false; // whether the host has text selected, which is what ⑂ Peel would fork
+async function startFork() {
+  const [file, model, number] = [shown(), editor.getModel(), peel()];
+  const [from, to] = Array.isArray(commands.hole) ? commands.hole.map((line) => Math.min(Math.max(1, line), model.getLineCount())) : [];
+  if (editor.getSelection().isEmpty() && from <= to) editor.setSelection(new monaco.Range(from, 1, to, model.getLineMaxColumn(to)));
   const selection = editor.getSelection();
   const hole = selection.isEmpty() ? null : [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn];
-  live.send({ fork: shown(), hole, base: editor.getModel().getValue() });
+  const base = model.getValue();
+  const lines = hole && (hole[0] === hole[2] ? `line ${hole[0]}` : `lines ${hole[0]} to ${hole[2]}`);
+  const prompt = await ask({
+    blank: true,
+    value: commands.prompt ?? "",
+    placeholder: `Peel ${number}: what should they do? Enter starts it: saying something is optional`,
+    note: hole
+      ? `Peel ${number}: everyone gets ${file} and can write only in what is selected (${lines}): the rest is locked. They see what you say here above the code. Their work reaches you when they press Submit.`
+      : `Peel ${number}: nothing is selected, so everyone gets all of ${file} to change. To give them one part to write, press Esc, select it, and peel again. They see what you say here above the code. Their work reaches you when they press Submit.`,
+  });
+  if (prompt !== null) live.send({ fork: file, hole, base, prompt, peel: number });
 }
 
 // A guest's four-digit ID is given at the door, before they are let in
@@ -274,7 +347,7 @@ function usage() {
 
 // A fork's proposals, for the host, one by one (solutions.js shows them in
 // the editor, gathered): each guest's copy of the forked file, or what
-// they put in its hole, as it stands. Choosing one puts it in the file.
+// they put in its hole, as they submitted it. Choosing one puts it in the file.
 let proposalsPanel = null;
 function drawProposals() {
   if (!proposalsPanel?.isConnected || !live.host()) return;
@@ -285,10 +358,10 @@ function drawProposals() {
       h("button", { className: `quiet star${bonus ? " on" : ""}`, title: "A bonus for this proposal", onclick: () => api.bonus(guest, !bonus) }, bonus ? " ★" : " ☆")),
     h("span", { className: "what", title: "Put this in the file", onclick: () => take(guest) }, text.trim()));
   proposalsPanel.replaceChildren(
-    h("div", { className: "summary" }, fork ? `${fork.file}, ${fork.hole ? "a hole forked" : "forked"}: ${all.length} of ${live.session.people.length - 1} have proposed` : "No fork"),
+    h("div", { className: "summary" }, fork ? `Peel ${fork.peel}, ${fork.file}${fork.hole ? ", a part of it" : ""}: ${all.length} of ${live.session.people.length - 1} have submitted${fork.writing ? `, ${fork.writing} writing` : ""}` : "No fork"),
     h("div", { className: "note" }, fork
-      ? "Everyone watching is writing their own. Point at the code to see what they would put there, gathered and counted, or choose one here to put it in the file, for all to see once you Join; undo takes it back. ★ marks a proposal for a bonus. Only you see these, and Join forgets them. "
-      : "⑂ Fork frees everyone watching to write their own version of what you have selected, or of the whole file, and lists them here. ",
+      ? "Everyone watching is writing their own, and it comes here when they submit it. Point at the code to see what they would put there, gathered and counted, or choose one here to put it in the file, for all to see once you end the peel; undo takes it back. ★ marks a proposal for a bonus. Only you see these, and ending the peel forgets them. "
+      : "⑂ Peel frees everyone watching to write their own version of what you have selected, or of the whole file, and lists here what they submit. ",
       h("a", { href: api.attendance, download: "" }, "Attendance .csv"), ": who was here each day, how many forks they answered, and their bonuses."),
     ...all.map(row));
 }
@@ -325,6 +398,38 @@ async function enter(directory, asked) {
   for (const path of [...outside.filter((path) => path !== shown()), ...outside.filter((path) => path === shown())]) await close(path);
   scope = directory;
   onChange();
+}
+
+// A link can carry a snippet after its #, as peel=JSON in base64url: a
+// slide's code, peeled off (the slides' theme makes such links).
+//   { from, name, language, text, prompt, hole }
+// where it is from (a deck), its name there ("peel3" is problem 3), its
+// language's id, the code; and for a problem what the class is told and
+// the lines that are theirs (languages.js). It is a project of its own of
+// one file, peels/FROM/NAME: made when first peeled off, and afterwards
+// left as it was here unless the host says to start it again.
+const PEELS = "peels";
+async function peelOff(packed) {
+  if (!api.local || !live.host()) return;
+  const word = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  let snippet = {};
+  try {
+    snippet = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(packed.replace(/-/g, "+").replace(/_/g, "/")), (byte) => byte.charCodeAt(0))));
+  } catch {} // not a snippet: said below
+  const language = LANGUAGES.find(({ id }) => id === snippet.language);
+  if (!language || typeof snippet.text !== "string") return ask({ placeholder: "That link carries no code Peel can open" });
+  const name = word(snippet.name) || "snippet";
+  const directory = `${PEELS}/${word(snippet.from) || "slides"}/${name}`;
+  const file = `${directory}/main.${language.extensions[0]}`;
+  const had = paths().includes(file) ? held(file) ?? await api.read(file) : null;
+  const again = "Start it again from the slide";
+  if (had === null || (had !== snippet.text && await ask({ placeholder: `${name} was changed here since it was peeled off`, items: ["Keep it as it is here", again] }) === again)) {
+    await api.write(file, snippet.text);
+  }
+  // what makes the directory a project, and a problem where the slide set one
+  await api.write(`${directory}/peel.json`, JSON.stringify({ prompt: snippet.prompt, hole: snippet.hole }));
+  await poll();
+  await enter(directory, file); // and the address names the file: looked at again, it opens what is here
 }
 
 // A project named `name` holding `files` ({ path: text }), opened. In the
@@ -435,14 +540,23 @@ async function onChange() {
   const path = shown();
   if (path && !within(path)) scope = ""; // led out of the project: by the driver, Claude, or a definition
   commands = path ? await commandsFor(path, new Set(paths()), scope) : {};
+  // A guest who follows is in the project of what they are shown, and has
+  // no more of the workspace open: a problem peeled off is all they see of it.
+  if (path && live.me && !live.driving() && commands.directory !== scope && shown() === path) {
+    scope = commands.directory;
+    for (const other of opened().filter((other) => !within(other))) close(other);
+  }
   // its language's server checks it, where there is one to run
   serving = commands.server && live.host()
     ? serve({ command: commands.server, directory: commands.directory, root: state.root, language: commands.language.id }, () => shown() === path && onChange())
     : null;
-  const search = api.local ? (scope && `?project=${encodeURIComponent(scope)}`) : location.search;
+  // a snippet's file says its project by where it is: its address is the
+  // page's own with a # after it, which is what lets the next be sent here
+  const search = api.local ? (scope && !scope.startsWith(`${PEELS}/`) ? `?project=${encodeURIComponent(scope)}` : "") : location.search;
   history.replaceState(null, "", `${location.pathname}${search}#${path ?? ""}`);
   document.title = path ? `${path.split("/").pop()} · Peel` : "Peel";
   drawActions();
+  drawWheel(); // which names the problem the file shown is
   drawFiles();
   drawStatus();
 }
@@ -465,7 +579,8 @@ for (const setting of Object.values(settings)) setting.listeners.add(() => drawS
 await startEditor(onChange);
 startSolutions(() => drawProposals());
 editor.onDidChangeCursorPosition(drawStatus);
-// ⑂ Fork says what it would fork: the selection, when there is one
+editor.onDidChangeModelContent(() => live.proposing() && setTimeout(drawTask)); // a guest's copy changed: is it still what they submitted?
+// ⑂ Peel says what it would fork: the selection, when there is one
 editor.onDidChangeCursorSelection(({ selection }) => {
   if (selecting === selection.isEmpty() && live.host()) { selecting = !selecting; drawWheel(); }
 });
@@ -502,8 +617,12 @@ addEventListener("keydown", (event) => {
 }, true);
 
 let copying = null; // the fork this guest has a copy of their own in: when it began
+// The dock's terminals: the session's, and the ones this page runs itself (a guest's own runs).
+const drawTerminals = () => terminals([...live.session.terminals, ...api.own()]);
+api.changed = drawTerminals;
+
 live.on.session = async () => {
-  terminals(live.session.terminals);
+  drawTerminals();
   forked();
   const now = (live.proposing() && live.session.fork.started) || null;
   if (now !== copying) {
@@ -515,10 +634,12 @@ live.on.session = async () => {
   }
   writable();
   drawWheel();
+  drawTask();
   drawActions();
   drawProposals();
 };
-live.on.view = follow;
+let following = null; // the leader's last move, being followed
+live.on.view = (view) => (following = follow(view));
 live.on.edit = apply;
 live.on.point = pointed;
 live.on.journal = onJournal;
@@ -530,8 +651,24 @@ setInterval(poll, 2000);
 await connect();
 if (api.local && live.host()) startReview(); // Claude's changes while it is a passenger, reviewed in the editor
 if (live.host() && state.name && !live.session.terminals.length) terminal("Terminal", "", { focus: false });
-const asked = api.local ? linked.get("project") ?? "" : "";
-await enter(state.files.some(([path]) => path === `${asked}/`) ? asked : "", decodeURIComponent(location.hash.slice(1)));
+// The address names a file after its #. With no project named it is opened
+// in its own: a link to a problem opens that problem, and not the
+// workspace it is kept in.
+// A guest starts where the one they watch is, which they were told on connecting.
+await following;
+const named = (live.me && shown()) || (carried(arrived) ? "" : arrived);
+const asked = !api.local ? "" : linked.get("project") ?? (paths().includes(named) ? (await commandsFor(named, new Set(paths()))).directory : "");
+await enter(state.files.some(([path]) => path === `${asked}/`) ? asked : "", named);
+if (carried(arrived)) await peelOff(carried(arrived));
+// The next one, sent by the page of slides that opened this one: the
+// address changes after its # and the page stays. A file named there is
+// opened the same way, in its own project.
+addEventListener("hashchange", async () => {
+  const to = arriving();
+  if (!api.local || !live.host() || to === (shown() ?? "")) return;
+  if (carried(to)) return peelOff(carried(to));
+  if (paths().includes(to)) enter((await commandsFor(to, new Set(paths()))).directory, to);
+});
 
 // a link to a gist or a repository opens it
 if (linked.has("gist") || linked.has("repo")) openFrom(linked.has("gist") ? `gist:${linked.get("gist")}` : linked.get("repo"));

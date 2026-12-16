@@ -1,6 +1,6 @@
 // What the class has proposed, where the host is looking (the host's page
 // only). In a fork every guest writes a copy of the file, or fills its
-// hole, and the server keeps what each has so far (src/live.rs). Here
+// hole, and the server keeps what each has submitted (src/live.rs). Here
 // those become variants: a place in the host's file, and something a
 // number of guests would put there. The same answer from ten people is
 // one variant, counted ten.
@@ -174,7 +174,7 @@ function draw() {
       variant.text ? code(variant.text, model.getLanguageId()) : h("pre", { className: "none" }, "(takes these lines out)")));
   box.replaceChildren(
     h("div", { className: "head" },
-      h("b", {}, `${all.length} of ${watching} have proposed`),
+      h("b", {}, `${all.length} of ${watching} have submitted`),
       listed.length ? ` · ${listed.length} ${listed.length === 1 ? "version" : "versions"} here` : " · nothing here yet",
       h("span", { className: "spacer" }),
       h("span", { className: "keys" }, open.pinned ? "↑↓ Enter  b ★  Esc" : "click: put in the file")),

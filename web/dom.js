@@ -23,8 +23,9 @@ export function menu(event, items) {
 // One input for every question: which of `items` (filtered as you type),
 // or a line of text, with a `note` under it. With `free`, what is typed
 // answers when no item matches it. A `secret` is not shown as it is typed.
-// Resolves to the answer, or null when dismissed.
-export function ask({ placeholder = "", value = "", items = null, note = "", free = false, secret = false }) {
+// Resolves to the answer, or null when dismissed; with `blank`, Enter on
+// nothing answers "", for a question that need not be answered.
+export function ask({ placeholder = "", value = "", items = null, note = "", free = false, secret = false, blank = false }) {
   const box = document.getElementById("palette");
   const [input, list] = box.children;
   return new Promise((resolve) => {
@@ -52,7 +53,7 @@ export function ask({ placeholder = "", value = "", items = null, note = "", fre
     input.onblur = () => done(null);
     input.onkeydown = (event) => {
       if (event.key === "Escape") done(null);
-      else if (event.key === "Enter") done((items && shown[chosen]) ?? (items && !free ? null : input.value.trim() || null));
+      else if (event.key === "Enter") done((items && shown[chosen]) ?? (items && !free ? null : input.value.trim() || (blank ? "" : null)));
       else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         chosen = (chosen + (event.key === "ArrowDown" ? 1 : shown.length - 1)) % Math.max(1, shown.length);

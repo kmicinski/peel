@@ -161,9 +161,14 @@ when you type or move the mouse off the text.
   and **REPL**, and types in the terminal they started; everyone sees the
   output. It runs on the host's machine, so it is one guest at a time, the
   one you chose, and what they started is stopped when the wheel leaves
-  them. Nobody else runs anything, and no guest gets a shell, the Claude
-  button, or your terminals. Mind what that is, though: a program a guest
-  runs can do whatever a program of yours can there.
+  them. Nobody else runs anything there, and no guest gets a shell, the
+  Claude button, or your terminals. Mind what that is, though: a program
+  a guest runs can do whatever a program of yours can there.
+- **Everyone else runs in their own browser.** A guest who is not
+  driving still has Run, Test and REPL: the program runs in their page,
+  on their machine, in a terminal only they see (`My Run`). It is what
+  the browser edition runs (Python, Racket, Puffin), on the files as
+  their page has them.
 - Guests never see dotfiles or what is inside dot-directories (`.git`,
   `.env`, `.solutions/`, the journal).
 
@@ -175,33 +180,86 @@ refusing it. The session lasts until **Stop sharing**, or until `peel`
 stops: the link then lets nobody in, and everyone watching is out. Go live
 again opens the same link.
 
-### Fork
+### Peels: a fork for each problem
 
-Once live, **⑂ Fork** lets everyone write at once, and it comes in two
-sizes, by what you have selected when you click it.
+Once live, **⑂ Peel 1** peels a problem off for everyone to write at
+once (a *fork*). The session's problems are numbered as they come: Peel
+1, Peel 2, as many as the class needs. It comes in two sizes, by what
+you have selected when you click it.
 
-- **A hole** (**⑂ Fork selection**): select an expression, or the body of
-  a function, a placeholder like `'todo`. Everyone watching gets the file
-  with that selection marked and selected, and only it is theirs to
+- **A part** (**⑂ Peel 1: selection**): select an expression, or the body
+  of a function, a placeholder like `'todo`. Everyone watching gets the
+  file with that selection marked and selected, and only it is theirs to
   write: a key that would reach outside it does nothing. Their proposal
-  is what they put in the hole, a line or a few.
-- **The whole file** (**⑂ Fork**, with nothing selected): each person gets
-  the file as a copy of their own, free to change anywhere.
+  is what they put there, a line or a few.
+- **The whole file** (**⑂ Peel 1**, with nothing selected): each person
+  gets the file as a copy of their own, free to change anywhere.
 
-Either way the copies start from the file as it stood when you forked,
-and what each person writes comes to you as their proposal, as they type
-it. **Join** ends the fork: everyone is back on the file, following you.
+You are told which it will be, and asked **what to tell them**: a line
+that stands above everyone's code (`⑂ Peel 2  Write odd_squares with a
+comprehension`), or nothing. The copies start from the file as it stood.
+**End Peel 1** ends it: everyone is back on the file, following you.
+
+**Nothing is done until it is submitted.** What a student writes is
+theirs alone, and the server keeps it only so they find it again. Their
+**Submit** makes it their proposal: then you see it, it is counted (`⑂
+Peel 2 · 17 of 23 submitted`), and their attendance has an answer. They
+can go on, and **Submit again**; until they do you have what they last
+submitted. Beside the count you see how many are still writing.
+
+**Students run their own.** Run, Test and REPL work for everyone
+watching, in a fork on their own copy: the program runs in *their*
+browser (Python, Racket and Puffin, as in the browser edition), in a
+terminal only they see (`My Run`), and never on the computer `peel` is
+on. Racket is large the first time (about 35 MB to fetch, kept by the
+browser after) and does not start in a private window.
+
+**A problem made ready** is a directory with a `peel.json`:
+
+```json
+{ "prompt": "Write odd_squares with a comprehension.", "hole": [4, 5] }
+```
+
+Open its file and ⑂ Peel offers that prompt and selects those lines
+(from 1, both included) as the part to write; you can change either. A
+directory named `…peel3` (say `lec1-peel3`) is Peel 3 whatever came
+before it, so a slide that says "Peel #3" can link to it:
+`URL/#lec1-peel3/main.py` opens that file, in that project and no more
+of the workspace. Students follow you into it and see the code alone.
+
+**A snippet peeled off a slide** needs nothing made ready. A link can
+carry the code itself after its `#`, as `peel=` and then this JSON in
+base64url:
+
+```json
+{ "from": "scripting-languages", "name": "peel3", "language": "python",
+  "text": "def safe_div(a, b):\n    return a / b\n",
+  "prompt": "Make safe_div return None when b is 0.", "hole": [2, 2] }
+```
+
+Opened by the host, it becomes a project of its own of one file,
+`peels/scripting-languages/peel3/main.py`: the code as the slide has it,
+and for a problem its prompt and lines (`prompt` and `hole` may be left
+out; a name that is not `peelN` is an example, numbered only if you fork
+it). Peeled off a second time it is as you left it, unless you say to
+start it again from the slide. A Peel that is already open takes the
+next link without loading again when the page that opened it sends it
+(`window.open(URL/#peel=…, "peel")`), which is how a deck of slides and
+one Peel window run a class: the slides app's `cis400` theme puts a 🍊
+button on every code block and peels the slide on screen off with `E`.
+What collects under `peels/` is the record of what was looked at; the
+class is never shown it as a list.
 
 **Point at the code to read the class.** Where proposals differ from your
 file the editor marks the lines, with a count beside them (`⑂ 12
-proposals`); the hole carries its own (`⑂ 23 proposals, 6 different`).
-Rest the pointer there and a list opens under it: the versions the class
-would put at that spot, the same answer from ten people shown once as
-`×10`, the commonest first, with who wrote each. It fills in as they
-type, and the wheel's button counts along (`⑂ 17 of 23 proposed`). In a
-whole-file fork a proposal is compared with your file line by line, so
-each run of lines somebody changed is its own spot, and pointing at a
-line shows only what people would do to it.
+proposals`); the selected part carries its own (`⑂ 23 proposals, 6
+different`). Rest the pointer there and a list opens under it: the
+versions the class would put at that spot, the same answer from ten
+people shown once as `×10`, the commonest first, with who wrote each. It
+fills in as they submit. In a whole-file fork a proposal is compared
+with your file line by line, so each run of lines somebody changed is
+its own spot, and pointing at a line shows only what people would do to
+it.
 
 - Click a version to put it in the file, where you can run it; undo takes
   it back, and the next is a click away.
@@ -212,9 +270,8 @@ line shows only what people would do to it.
 
 - A proposal goes to the host and to nobody else. Guests do not see each
   other's.
-- Proposals are kept in memory, by guest, until Join or until `peel`
+- Proposals are kept in memory, by guest, until the peel ends or `peel`
   stops. Nothing a guest writes reaches the disk unless you put it there.
-- Guests cannot run their copy: only the host runs anything.
 - You keep the wheel through a fork, and can go on editing the file:
   nobody's copy moves under them.
 
@@ -253,12 +310,13 @@ PEEL_TOKEN=… peel /srv/class --no-open --public https://peel.example.edu
   in, so a change needs no restart. Nobody but the host reads it, or any
   dotfile.
 - **Attendance** is kept by those IDs in `.peel/attendance.jsonl`: when
-  class began and ended, who came in, the forks you held, who answered
-  each (their first proposal in it), and the bonuses you marked, with the
+  class began and ended, who came in, the forks you held (each with its
+  number), who answered each (they submitted a proposal in it), and the
+  bonuses you marked, with the
   proposal that earned one. **Attendance .csv** in the Proposals tab
   (`GET /api/attendance`) sums it up, a row for each ID on each day:
   `date,id,forks,answered,bonus`. Nothing else a guest writes is kept:
-  proposals live in memory until Join, or the end of class. One class
+  proposals live in memory until the peel ends, or the end of class. One class
   admits 2,000 guests.
 - **Giving a student the wheel lets them run code on the server**, as
   above. That is as much trust as running a student's proposal yourself:

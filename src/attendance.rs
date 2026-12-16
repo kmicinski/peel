@@ -5,9 +5,9 @@
 //! all but the journal.
 //!
 //!   {"kind":"class","on":bool,"t":…}                          the host opened the session, or closed it: class began, or ended
-//!   {"kind":"fork","fork":F,"file":…,"t":…}                   the host forked: a question was asked
+//!   {"kind":"fork","fork":F,"file":…,"peel":N,"t":…}          the host forked: a question was asked, the session's Nth
 //!   {"kind":"here","id":I,"t":…}                              a guest came in with their four-digit ID, or corrected it
-//!   {"kind":"answer","id":I,"fork":F,"file":…,"t":…}          their first proposal in the fork F
+//!   {"kind":"answer","id":I,"fork":F,"file":…,"t":…}          they submitted a proposal in the fork F, the first time
 //!   {"kind":"bonus","id":I,"fork":F,"file":…,"on":bool,"text":…,"t":…}   the host marked it, or unmarked it
 //!
 //! F is the time the fork began, which tells one fork from the next. An ID
