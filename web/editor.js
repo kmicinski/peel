@@ -15,10 +15,12 @@
 // The driver's moves and edits go out as they happen, and everyone else's
 // editor follows: follow(view), apply(edit), and writable() when the wheel
 // changes hands. In a fork a guest writes a copy of the forked file that
-// is theirs alone: propose(path, text) frees it, what they type goes to
-// the host as their proposal and never to the disk, and rejoin() gives
-// the copy up for the file. replace(path, text) is the host putting a
-// proposal into the file, as one edit that undo takes back.
+// is theirs alone: propose(path, fork) frees it, all of it or only the
+// fork's hole, what they type goes to the host as their proposal and
+// never to the disk, and rejoin() gives the copy up for the file.
+// replace(path, text, range?) is the host putting a proposal into the
+// file, as one edit that undo takes back.
+//   proposed(path)      send this guest's proposal again, as it stands
 //   editor, monaco      Monaco's, for the status bar and commands
 
 import { api } from "./api.js";
@@ -44,9 +46,44 @@ export const opened = () => [...files.keys()];
 // The line the disk last changed `path` at under the editor, if it did.
 export const changedLine = (path) => files.get(path)?.changed;
 
+// In a fork with a hole, a guest's copy is theirs only inside the hole.
+const HOLE_ONLY = { value: "Only the marked hole is yours to write." };
+
 export function writable() {
-  editor.updateOptions({ readOnly: !(live.driving() || (active && live.proposing() === active)) || Boolean(files.get(active)?.binary) });
+  const file = files.get(active);
+  const mine = active && live.proposing() === active && (!file?.hole || inHole(file, editor.getSelection()));
+  editor.updateOptions({ readOnly: !(live.driving() || mine) || Boolean(file?.binary), readOnlyMessage: file?.hole ? HOLE_ONLY : undefined });
 }
+
+// A guest's hole is kept as offsets into their copy: { start, end, before,
+// after, text }, the copy being before + text + after. Nothing outside it
+// may change, so only `end` and `text` ever move.
+const holeRange = (file) => monaco.Range.fromPositions(file.model.getPositionAt(file.hole.start), file.model.getPositionAt(file.hole.end));
+const inHole = (file, range) => holeRange(file).containsRange(range);
+const markHole = (file) => file.marks.set([{ range: holeRange(file), options: { className: "hole", showIfCollapsed: true, stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } }]);
+
+// A guest typed in their copy: inside the hole it is their answer; outside
+// it (a key that reaches past the hole's edge) the copy is put back.
+function fill(file, changes) {
+  const { hole } = file;
+  if (changes.every(({ rangeOffset, rangeLength }) => rangeOffset >= hole.start && rangeOffset + rangeLength <= hole.end)) {
+    hole.end += changes.reduce((grown, { rangeLength, text }) => grown + text.length - rangeLength, 0);
+    hole.text = file.model.getValue().slice(hole.start, hole.end);
+    markHole(file);
+    return true;
+  }
+  setTimeout(() => {
+    file.loading = true;
+    file.model.setValue(hole.before + hole.text + hole.after);
+    file.loading = false;
+    markHole(file);
+    if (file.model === editor.getModel()) editor.setPosition(file.model.getPositionAt(hole.end));
+  });
+  return false;
+}
+
+const proposal = (file) => (file.hole ? file.hole.text : file.model.getValue());
+export const proposed = (path) => files.get(path)?.proposed && live.send({ propose: proposal(files.get(path)) });
 
 // Where the one the others watch is: the file, and the selection as Monaco's four numbers.
 const view = () => live.leading() && live.send({ view: { file: active, selection: active && Object.values(editor.getSelection()).slice(0, 4) } });
@@ -150,6 +187,7 @@ export async function startEditor(onChange) {
   bindEmacs(monaco, editor, { onSave: flush });
   editor.onDidChangeCursorSelection((event) => {
     view();
+    if (files.get(active)?.hole) writable(); // theirs to type in only while the cursor is in the hole
     if (event.source !== "api") marked?.clear(); // the person moved on
   });
 
@@ -185,9 +223,10 @@ async function load(path) {
   model.onDidChangeContent(({ changes }) => {
     if (file.loading || binary) return;
     if (live.proposing() === path) {
+      if (file.hole && !fill(file, changes)) return;
       file.proposed = true;
       clearTimeout(file.timer);
-      file.timer = setTimeout(() => live.send({ propose: model.getValue() }), 400);
+      file.timer = setTimeout(() => proposed(path), 400);
       return;
     }
     live.send({ edit: { file: path, changes: changes.map(({ rangeOffset, rangeLength, text }) => ({ offset: rangeOffset, length: rangeLength, text })) } });
@@ -216,13 +255,32 @@ export async function show(path, line, column = 1) {
   changed();
 }
 
-// A fork of `path` began: this guest's copy of it, as they left it if they had one.
-export async function propose(path, text) {
+// A fork of `path` began (src/live.rs GET /api/fork): this guest's copy of
+// it, from the file as it stood when the host forked, with what they had
+// proposed if they are coming back. With a hole, only the hole is theirs,
+// and it is selected: the first key they type replaces what the host left there.
+export async function propose(path, { base, hole, proposal: had }) {
   const file = await show(path).then(() => files.get(path), () => null); // a guest cannot open every file
-  if (!file || text === null || text === file.model.getValue()) return;
+  if (!file) return;
   file.proposed = file.loading = true;
-  file.model.setValue(text);
+  file.model.setValue(hole || had == null ? base : had);
+  file.marks?.clear();
+  file.hole = null;
+  if (hole) {
+    const range = file.model.validateRange(new monaco.Range(...hole));
+    const [start, end] = [file.model.getOffsetAt(range.getStartPosition()), file.model.getOffsetAt(range.getEndPosition())];
+    file.hole = { start, end, before: base.slice(0, start), after: base.slice(end), text: base.slice(start, end) };
+    if (had != null) {
+      file.model.setValue(file.hole.before + had + file.hole.after);
+      Object.assign(file.hole, { end: start + had.length, text: had });
+    }
+    file.marks = editor.createDecorationsCollection();
+    markHole(file);
+    editor.setSelection(holeRange(file));
+    editor.revealRangeInCenterIfOutsideViewport(holeRange(file));
+  }
   file.loading = false;
+  writable();
 }
 
 // The fork ended: the copies go, and the next reload brings the file back.
@@ -230,16 +288,20 @@ export function rejoin() {
   for (const file of files.values()) {
     if (!file.proposed) continue;
     clearTimeout(file.timer);
+    file.marks?.clear();
+    file.hole = null;
     file.proposed = false;
     file.mtime = -1;
   }
   writable();
 }
 
-export async function replace(path, text) {
+// The host puts `text` in the file, in place of `range` or of all of it:
+// one edit, which undo takes back.
+export async function replace(path, text, range) {
   await show(path);
   editor.pushUndoStop();
-  editor.executeEdits("peel", [{ range: editor.getModel().getFullModelRange(), text }]);
+  editor.executeEdits("peel", [{ range: range ?? editor.getModel().getFullModelRange(), text }]);
   editor.pushUndoStop();
 }
 

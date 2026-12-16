@@ -19,8 +19,15 @@ const server = {
   terminal: (method, params) => request("pty", params, { method }),
   // open the session to others: answers the link to join by, and under it anything to warn of
   share: () => request("share", {}, { method: "POST" }).then((response) => response.text()),
-  // what guests have proposed in a fork, for the host: [[guest, name, text]]
-  proposals: () => request("proposals").then((response) => response.json()),
+  // what guests have proposed in a fork, for the host: { revision, proposals: [[guest, who, text, bonus]] },
+  // the proposals left out when `since` is still the revision
+  proposals: (since = "") => request("proposals", { since }).then((response) => response.json()),
+  // the fork a guest is in: { file, hole, base, started, proposal }, or null
+  fork: () => request("fork").then((response) => response.json()),
+  // the host marks guest's proposal for a bonus, or unmarks it
+  bonus: (guest, on) => request("bonus", { guest, on }, { method: "POST" }),
+  // where to download the attendance record from, summed up as CSV
+  attendance: url("attendance"),
   state: () => request("state").then((response) => response.json()),
   read: (path) => request("file", { path }).then((response) => response.text()),
   // answers the file's new modification time

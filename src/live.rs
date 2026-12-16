@@ -10,37 +10,44 @@
 //! the host runs commands, and guests never see dotfiles (server.rs guard).
 //!
 //! A fork lets everyone write at once without breaking that. The host
-//! forks a file: each guest's editor comes free on a copy of their own,
-//! which goes nowhere but here, as their proposal. Proposals are kept in
-//! memory, by guest number, and only the host may read them
+//! forks a file, or a hole in it (a selection: an expression, the body of
+//! a function): each guest's editor comes free on a copy of their own,
+//! all of it or only the hole, which goes nowhere but here, as their
+//! proposal (the copy, or what they put in the hole). Proposals are kept
+//! in memory, by guest number, and only the host may read them
 //! (GET /api/proposals). The file itself still has one writer: the host,
 //! who may put a proposal into it. Ending the fork forgets them all.
 //!
 //! Served for the public (`peel --public URL`), guests are anonymous:
-//! "guest 7", with no name asked or kept, and the link to join is short
-//! enough to read off a screen.
+//! "guest 7" to each other, with no name asked or kept, and the link to
+//! join is short enough to read off a screen. Each gives a four-digit ID,
+//! which the host alone sees, beside their proposal: it is what
+//! attendance and bonuses are kept by (attendance.rs).
 //!
 //! Every page holds /api/live open. It hears, as JSON:
-//!   {"you": id, "view": …, "proposal": …}   once: who it is, where the driver is, and what it had proposed
+//!   {"you": id, "view": …}          once: who it is, and where the driver is
 //!   {"session": {people, driver, asking, link, terminals, fork, anonymous}}   on every change;
-//!                                   fork is {file, proposals: how many} or null
+//!                                   fork is {file, hole, started, proposals: how many} or null,
+//!                                   hole the selection forked as Monaco's four numbers, or null
 //!   {"from": id, "view": …}, {"from": id, "edit": …}   the driver's, relayed
 //!   {"journal": event}              each new line of the journal (journal.rs)
 //! and says:
 //!   {"name": …}   {"view": …}   {"edit": …}   {"ask": true}
 //!   {"drive": 0 | id | "claude"}    the host, to anyone; a guest, to give it back
-//!   {"fork": path | null}           the host: fork that file, or end the fork
-//!   {"propose": text}               a guest, during a fork: their copy, whole
+//!   {"fork": path | null, "hole": …, "base": text}   the host: fork that file as it
+//!                                   stands (base), all of it or the hole; or end the fork
+//!   {"propose": text}               a guest, during a fork: their copy, whole, or their hole's text
+//!   {"id": "1234"}                  a guest: their four-digit ID
 
 use crate::server::{App, failed};
-use crate::{journal, pty};
+use crate::{attendance, journal, pty};
 use axum::extract::ws::{Message, WebSocketUpgrade};
-use axum::extract::{Extension, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -69,16 +76,38 @@ struct Inner {
     /// driver by name and the command that last finished with its exit code.
     session: Value,
     asking: Option<u64>,
-    /// The file forked, and each guest's copy of it.
-    fork: Option<String>,
+    /// The fork, and each guest's proposal in it.
+    fork: Option<Fork>,
     proposals: BTreeMap<u64, String>,
+    /// The guests whose proposal the host has marked for a bonus.
+    bonuses: BTreeSet<u64>,
+    /// Counts every change to the proposals, so the host's page fetches them only when there is one.
+    revision: u64,
+    /// Each guest's four-digit ID, and how often they have changed it.
+    ids: HashMap<u64, (String, u8)>,
     /// Where the driver last was, for whoever joins.
     view: Value,
     terminals: Vec<Arc<pty::Terminal>>,
 }
 
+struct Fork {
+    file: String,
+    /// The selection forked, as the page gave it, or null for the whole file.
+    hole: Value,
+    /// The file as it stood: what every guest's copy starts from.
+    base: String,
+    /// When it began, which is its name in the attendance record.
+    started: String,
+}
+
 /// The most a proposal may be: a file of source, not a place to keep things.
 const PROPOSAL: usize = 100_000;
+/// The most a forked file may be.
+const BASE: usize = 1_000_000;
+/// The most guests one run admits: each may hold a proposal in memory.
+const GUESTS: usize = 2000;
+/// How often a guest may correct their ID: a typo, not a way to fill the record.
+const CORRECTIONS: u8 = 3;
 
 /// 128 bits nobody else can guess, from the standard library's hash seeds.
 pub fn secret() -> String {
@@ -104,6 +133,9 @@ impl Live {
             asking: None,
             fork: None,
             proposals: BTreeMap::new(),
+            bonuses: BTreeSet::new(),
+            revision: 0,
+            ids: HashMap::new(),
             view: Value::Null,
             terminals: Vec::new(),
         };
@@ -118,7 +150,7 @@ impl Live {
     /// A new guest's cookie, for the right join token.
     pub fn admit(&self, token: &str) -> Option<String> {
         let mut inner = self.inner.lock().unwrap();
-        let secret = (inner.join.as_deref() == Some(token)).then(secret)?;
+        let secret = (inner.join.as_deref() == Some(token) && inner.secrets.len() <= GUESTS).then(secret)?;
         let id = inner.secrets.len() as u64;
         inner.secrets.insert(secret.clone(), id);
         Some(secret)
@@ -147,7 +179,7 @@ impl Live {
             "driver": inner.driver,
             "asking": inner.asking,
             "link": inner.link,
-            "fork": inner.fork.as_ref().map(|file| json!({ "file": file, "proposals": inner.proposals.len() })),
+            "fork": inner.fork.as_ref().map(|fork| json!({ "file": fork.file, "hole": fork.hole, "started": fork.started, "proposals": inner.proposals.len() })),
             "anonymous": app.public.is_some(),
             "terminals": inner.terminals.iter().map(|terminal| terminal.describe()).collect::<Vec<_>>(),
         });
@@ -182,21 +214,53 @@ impl Live {
         let Ok(mut said) = serde_json::from_str::<Value>(text) else { return };
         let host = me.0 == 0;
         if said.get("fork").is_some() {
-            if host {
+            let base = said["base"].as_str().unwrap_or_default();
+            if host && base.len() <= BASE {
+                let fork = said["fork"].as_str().map(|file| Fork { file: file.to_owned(), hole: said["hole"].clone(), base: base.to_owned(), started: journal::now() });
+                if let Some(fork) = &fork {
+                    attendance::note(&app.root, json!({ "kind": "fork", "fork": fork.started, "file": fork.file }));
+                }
                 {
                     let mut inner = self.inner.lock().unwrap();
-                    inner.fork = said["fork"].as_str().map(str::to_owned);
+                    inner.fork = fork;
                     inner.proposals.clear();
+                    inner.bonuses.clear();
+                    inner.revision += 1;
                 }
                 self.drive(app, json!(0), false); // the file itself stays the host's, who may put a proposal into it
             }
         } else if let Some(text) = said["propose"].as_str() {
+            // the first from a guest in this fork is their answer to it: (who, the fork, its file)
+            let answer = {
+                let mut inner = self.inner.lock().unwrap();
+                let who = inner.ids.get(&me.0).map(|(id, _)| id.clone());
+                // for the public, a proposal is somebody's: it waits for an ID
+                let taken = !host && text.len() <= PROPOSAL && (who.is_some() || app.public.is_none());
+                let fork = inner.fork.as_ref().filter(|_| taken).map(|fork| (fork.started.clone(), fork.file.clone()));
+                fork.and_then(|(started, file)| {
+                    inner.revision += 1;
+                    inner.proposals.insert(me.0, text.to_owned()).is_none().then_some((who, started, file))
+                })
+            };
+            if let Some((who, started, file)) = answer {
+                if let Some(id) = who {
+                    attendance::note(&app.root, json!({ "kind": "answer", "id": id, "fork": started, "file": file }));
+                }
+                self.announce(app);
+            }
+        } else if let Some(id) = said["id"].as_str().filter(|id| !host && id.len() == 4 && id.bytes().all(|digit| digit.is_ascii_digit())) {
             let new = {
                 let mut inner = self.inner.lock().unwrap();
-                inner.fork.is_some() && !host && text.len() <= PROPOSAL && inner.proposals.insert(me.0, text.to_owned()).is_none()
+                let (was, corrections) = inner.ids.get(&me.0).cloned().unwrap_or_default();
+                let new = was != id && corrections <= CORRECTIONS;
+                if new {
+                    inner.ids.insert(me.0, (id.to_owned(), corrections + 1));
+                    inner.revision += 1;
+                }
+                new
             };
             if new {
-                self.announce(app);
+                attendance::note(&app.root, json!({ "kind": "here", "id": id }));
             }
         } else if let Some(name) = said["name"].as_str().filter(|_| host || app.public.is_none()) {
             let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
@@ -234,7 +298,7 @@ pub async fn connect(State(app): State<Arc<App>>, Extension(me): Extension<Me>, 
             let mut inner = app.live.inner.lock().unwrap();
             let name = if me.0 == 0 { app.host.clone() } else { format!("guest {}", me.0) };
             inner.here.entry(me.0).or_insert((name, 0)).1 += 1;
-            json!({ "you": me.0, "view": inner.view, "proposal": inner.proposals.get(&me.0) })
+            json!({ "you": me.0, "view": inner.view })
         };
         if socket.send(Message::Text(view.to_string().into())).await.is_err() {
             return;
@@ -316,11 +380,52 @@ pub async fn share(State(app): State<Arc<App>>) -> Result<String, (StatusCode, S
     Ok(link)
 }
 
-/// What has been proposed in the fork, for the host: [[guest, name, text]].
-pub async fn proposals(State(app): State<Arc<App>>) -> Json<Value> {
+impl Inner {
+    /// Who a guest is to the host: their ID, else their name.
+    fn who(&self, guest: u64) -> String {
+        let name = || self.here.get(&guest).map_or(format!("guest {guest}"), |(name, _)| name.clone());
+        self.ids.get(&guest).map_or_else(name, |(id, _)| id.clone())
+    }
+}
+
+/// What has been proposed in the fork, for the host:
+/// {revision, proposals: [[guest, who, text, bonus]]}. With ?since=R, the
+/// revision the page last saw, the proposals are left out when nothing changed.
+pub async fn proposals(State(app): State<Arc<App>>, Query(params): Query<HashMap<String, String>>) -> Json<Value> {
     let inner = app.live.inner.lock().unwrap();
-    let name = |id: &u64| inner.here.get(id).map_or(format!("guest {id}"), |(name, _)| name.clone());
-    Json(json!(inner.proposals.iter().map(|(id, text)| json!([id, name(id), text])).collect::<Vec<_>>()))
+    if params.get("since").and_then(|since| since.parse().ok()) == Some(inner.revision) {
+        return Json(json!({ "revision": inner.revision }));
+    }
+    let all: Vec<_> = inner.proposals.iter().map(|(guest, text)| json!([guest, inner.who(*guest), text, inner.bonuses.contains(guest)])).collect();
+    Json(json!({ "revision": inner.revision, "proposals": all }))
+}
+
+/// The fork, for a guest coming into it: the file, the hole, the text
+/// their copy starts from, and what they had proposed. Null when there is none.
+pub async fn fork(State(app): State<Arc<App>>, Extension(me): Extension<Me>) -> Json<Value> {
+    let inner = app.live.inner.lock().unwrap();
+    Json(inner.fork.as_ref().map_or(Value::Null, |fork| {
+        json!({ "file": fork.file, "hole": fork.hole, "base": fork.base, "started": fork.started, "proposal": inner.proposals.get(&me.0) })
+    }))
+}
+
+/// The host marks a guest's proposal for a bonus (?guest=N&on=true), or
+/// takes the mark back. The proposal as it stood is kept with the mark.
+pub async fn bonus(State(app): State<Arc<App>>, Query(params): Query<HashMap<String, String>>) -> StatusCode {
+    let Some(guest) = params.get("guest").and_then(|guest| guest.parse::<u64>().ok()) else { return StatusCode::BAD_REQUEST };
+    let on = params.get("on").is_some_and(|on| on == "true");
+    let event = {
+        let mut inner = app.live.inner.lock().unwrap();
+        let (Some(fork), Some(text)) = (inner.fork.as_ref(), inner.proposals.get(&guest)) else { return StatusCode::NOT_FOUND };
+        let event = json!({ "kind": "bonus", "id": inner.who(guest), "fork": fork.started, "file": fork.file, "on": on, "text": text });
+        let changed = if on { inner.bonuses.insert(guest) } else { inner.bonuses.remove(&guest) };
+        inner.revision += 1;
+        changed.then_some(event)
+    };
+    if let Some(event) = event {
+        attendance::note(&app.root, event);
+    }
+    StatusCode::NO_CONTENT
 }
 
 /// Every new line of the journal goes to every page, as it is written.

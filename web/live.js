@@ -3,9 +3,9 @@
 //
 //   await connect()      resolves once the session is known
 //   live.me              who this page is: 0 is the host
-//   live.session         { people: [[id, name]], driver, asking, link, terminals, fork, anonymous }
+//   live.session         { people: [[id, name]], driver, asking, link, terminals, fork, anonymous };
+//                        fork is { file, hole, started, proposals } or null
 //   live.proposing()     the path this page writes a copy of its own of, in a fork (a guest's), else null
-//   live.proposal        what this page had proposed, when it comes back to a fork
 //   live.host()  live.driving()  live.name(id)
 //   live.leading()       this page is the one the others watch: the driver's, or the host's while Claude drives
 //   live.send(message)   say something to the server
@@ -18,7 +18,6 @@ let socket;
 export const live = {
   me: null,
   session: { people: [], driver: 0, asking: null, link: null, terminals: [], fork: null, anonymous: false },
-  proposal: null,
   proposing: () => (live.me !== 0 && live.session.fork?.file) || null,
   on: { session() {}, view() {}, edit() {}, journal() {} },
   host: () => live.me === 0,
@@ -37,9 +36,10 @@ export function connect() {
       const message = JSON.parse(data);
       if ("you" in message) {
         live.me = message.you;
-        live.proposal = message.proposal ?? null;
         document.body.classList.toggle("guest", !live.host());
+        // who this is, said again each time the page connects: the server keeps neither past a restart
         if (localStorage.getItem("peel.name")) live.send({ name: localStorage.getItem("peel.name") });
+        if (localStorage.getItem("peel.id")) live.send({ id: localStorage.getItem("peel.id") });
         if (message.view) live.on.view(message.view);
       } else if (message.session) {
         live.session = message.session;

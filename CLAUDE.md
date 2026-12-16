@@ -44,10 +44,24 @@ Comments say why, in plain sentences.
   as the host's own edit (`replace` in `web/editor.js`). While a guest is
   in a fork their page ignores the driver's `view` and `edit` and leaves
   the forked file out of `reload`; `rejoin` hands it back to the disk.
+- **A hole is the guest's page's to keep.** In a fork of a selection a
+  guest's copy is `before + text + after` (`fill` in `web/editor.js`), and
+  only `text` may change: an edit that reaches outside is undone by
+  setting the copy back. The proposal is `text`. The host's hole is a
+  decoration in the host's editor, which moves as the host edits round it.
+- **`web/solutions.js` only reads.** It turns proposals into variants and
+  draws them; the one thing it changes is the file, through `replace`, by
+  the host's click. A proposal is a stranger's text: it is drawn as text
+  nodes (`code`), never as markup.
 - **Served for the public (`--public`), guests have no names.** The server
-  refuses a guest's `name`, and the page does not ask. Nothing that
-  identifies a guest may be stored, and nothing a guest writes may reach
-  the disk except by the host's hand.
+  refuses a guest's `name`, and the page does not ask. A guest is known to
+  the host by a four-digit ID and to other guests not at all: the ID is
+  never in what every page hears (`announce`), only in `/api/proposals`.
+  What is stored of a guest is in `src/attendance.rs`, and its header is
+  the whole list: their ID, that they answered a fork, and a proposal the
+  host marked for a bonus. Nothing else a guest writes may reach the disk
+  except by the host's hand, and what does is bounded per guest
+  (`CORRECTIONS`, one `answer` a fork) and per run (`GUESTS`).
 - **The disk is the truth.** Files save 400 ms after an edit and reload when
   their modification time changes (`reload`). A follower's copy is brought
   up to date by the driver's relayed edits for speed and by `reload` for

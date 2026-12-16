@@ -6,7 +6,7 @@
 import { api } from "./api.js";
 import { panel, terminal, terminals, toggleDock } from "./dock.js";
 import { ask, h, menu } from "./dom.js";
-import { apply, changedLine, close, editor, flush, follow, highlight, monaco, opened, propose, rejoin, reload, replace, show, shown, startEditor, writable } from "./editor.js";
+import { apply, changedLine, close, editor, flush, follow, highlight, monaco, opened, propose, proposed, rejoin, reload, show, shown, startEditor, writable } from "./editor.js";
 import { gitInfo, renderFiles } from "./files.js";
 import { fetched, forget, sync as syncGitHub } from "./github.js";
 import { commandsFor, LANGUAGES } from "./languages.js";
@@ -14,6 +14,7 @@ import { connect, live } from "./live.js";
 import { serve } from "./lsp.js";
 import { structured } from "./paredit.js";
 import { settings } from "./settings.js";
+import { answers, forked, startSolutions, take } from "./solutions.js";
 import { renderUsage } from "./usage.js";
 
 const $ = (id) => document.getElementById(id);
@@ -83,16 +84,19 @@ function drawWheel() {
   const button = (label, onclick, className = "") => h("button", { className, onclick }, label);
   const give = (who) => () => live.send({ drive: who });
   const host = live.host();
+  const id = localStorage.getItem("peel.id");
   $("wheel").replaceChildren(...(api.local ? [
     h("span", { className: `driver${driver === "claude" ? " claude" : ""}`, title: live.proposing() ? "The class has forked: what you write here is your own, and goes to the host as your proposal. Nobody else sees it, and it is not kept." : "" },
-      live.proposing() ? "⑂ Your own copy: propose a solution" : `🛞 ${live.driving() ? "You are" : `${live.name(driver)} is`} driving`),
+      live.proposing() ? (fork.hole ? "⑂ Fill in the marked hole: your proposal" : "⑂ Your own copy: propose a solution") : `🛞 ${live.driving() ? "You are" : `${live.name(driver)} is`} driving`),
     host && ai() && driver !== "claude" && button("Let Claude drive", () => { claude(); give("claude")(); }, "assistant"),
     host && driver !== 0 && button("Take the wheel", give(0)),
     host && asking !== null && asking !== driver && button(`Give ${live.name(asking)} the wheel`, give(asking)),
     host && button(link ? `● Live · ${people.length - 1} watching` : "Go live", share, link ? "live" : ""),
-    host && link && !fork && shown() && button("⑂ Fork", () => { live.send({ fork: shown() }); proposals(); }),
-    host && fork && button(`⑂ ${fork.proposals} proposed`, proposals, "live"),
+    host && link && !fork && shown() && Object.assign(button(selecting ? "⑂ Fork selection" : "⑂ Fork", startFork),
+      { title: "Everyone watching writes their own version: of what you have selected (a hole to fill: an expression, a function's body), or with nothing selected, of the whole file. Point at the code to see what they write." }),
+    host && fork && button(`⑂ ${fork.proposals} of ${people.length - 1} proposed`, proposals, "live"),
     host && fork && button("Join", () => live.send({ fork: null })),
+    !host && live.session.anonymous && button(id ? `ID ${id}` : "Give your ID", () => identify(true)),
     !host && !live.proposing() && (live.driving() ? button("Give it back", give(0)) : button(asking === live.me ? "Asked to drive…" : "Ask to drive", () => live.send({ ask: true }))),
   ] : []).filter(Boolean));
 }
@@ -131,6 +135,29 @@ async function switchAI(on) {
   if (!on) api.terminal("DELETE", { name: "Claude" });
   if (!on && live.session.driver === "claude") live.send({ drive: 0 });
   await poll();
+  drawWheel();
+}
+
+// Fork the file shown: the selection as a hole to fill, or with nothing selected all of it.
+let selecting = false; // whether the host has text selected, which is what ⑂ Fork would fork
+function startFork() {
+  const selection = editor.getSelection();
+  const hole = selection.isEmpty() ? null : [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn];
+  live.send({ fork: shown(), hole, base: editor.getModel().getValue() });
+}
+
+// A guest's four-digit ID, asked for once and kept by their browser. Served
+// for the public it is who they are to the host, and to nobody else
+// (src/attendance.rs): the server takes no proposal without one.
+async function identify(again = false) {
+  let id = again ? null : localStorage.getItem("peel.id");
+  while (!/^\d{4}$/.test(id ?? "")) {
+    id = await ask({ placeholder: "Your four-digit ID", value: localStorage.getItem("peel.id") ?? "", note: "The four digits your instructor knows you by. Only the instructor sees it, beside what you propose: it is how attendance is kept." });
+    if (id === null) return drawWheel();
+  }
+  localStorage.setItem("peel.id", id);
+  live.send({ id });
+  if (live.proposing()) proposed(live.proposing()); // what was typed before the server knew whose it was
   drawWheel();
 }
 
@@ -226,21 +253,24 @@ function usage() {
   panel("AI usage", usagePanel, drawUsage);
 }
 
-// A fork's proposals, for the host: each guest's copy of the forked file,
-// as it stands. Choosing one puts it in the file.
+// A fork's proposals, for the host, one by one (solutions.js shows them in
+// the editor, gathered): each guest's copy of the forked file, or what
+// they put in its hole, as it stands. Choosing one puts it in the file.
 let proposalsPanel = null;
-async function drawProposals() {
+function drawProposals() {
   if (!proposalsPanel?.isConnected || !live.host()) return;
   const { fork } = live.session;
-  const all = fork ? await api.proposals().catch(() => []) : [];
-  const row = ([, name, text]) => h("div", { className: "event proposal" },
-    h("span", { className: "when" }, name),
-    h("span", { className: "what", title: "Put this in the file", onclick: () => replace(fork.file, text) }, text.trim()));
+  const all = fork ? answers() : [];
+  const row = ([guest, who, text, bonus]) => h("div", { className: "event proposal" },
+    h("span", { className: "when" }, who,
+      h("button", { className: `quiet star${bonus ? " on" : ""}`, title: "A bonus for this proposal", onclick: () => api.bonus(guest, !bonus) }, bonus ? " ★" : " ☆")),
+    h("span", { className: "what", title: "Put this in the file", onclick: () => take(guest) }, text.trim()));
   proposalsPanel.replaceChildren(
-    h("div", { className: "summary" }, fork ? `${fork.file}, forked: ${all.length} of ${live.session.people.length - 1} have proposed` : "No fork"),
+    h("div", { className: "summary" }, fork ? `${fork.file}, ${fork.hole ? "a hole forked" : "forked"}: ${all.length} of ${live.session.people.length - 1} have proposed` : "No fork"),
     h("div", { className: "note" }, fork
-      ? "Everyone watching is writing a copy of their own. Choose one to put it in the file, for all to see once you Join; undo takes it back. Only you see these, and Join forgets them."
-      : "⑂ Fork frees everyone watching to write their own version of the file you are in, and lists them here."),
+      ? "Everyone watching is writing their own. Point at the code to see what they would put there, gathered and counted, or choose one here to put it in the file, for all to see once you Join; undo takes it back. ★ marks a proposal for a bonus. Only you see these, and Join forgets them. "
+      : "⑂ Fork frees everyone watching to write their own version of what you have selected, or of the whole file, and lists them here. ",
+      h("a", { href: api.attendance, download: "" }, "Attendance .csv"), ": who was here each day, how many forks they answered, and their bonuses."),
     ...all.map(row));
 }
 function proposals() {
@@ -412,7 +442,12 @@ settings.dark.listeners.add((on) => document.documentElement.classList.toggle("d
 for (const setting of Object.values(settings)) setting.listeners.add(() => drawStatus());
 
 await startEditor(onChange);
+startSolutions(() => drawProposals());
 editor.onDidChangeCursorPosition(drawStatus);
+// ⑂ Fork says what it would fork: the selection, when there is one
+editor.onDidChangeCursorSelection(({ selection }) => {
+  if (selecting === selection.isEmpty() && live.host()) { selecting = !selecting; drawWheel(); }
+});
 // in the editor's own menu: Claude is told what is selected with each prompt, so asking is going to it
 if (api.local) {
   editor.addAction({ id: "peel.claude", label: "Ask Claude about this", contextMenuGroupId: "navigation", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyI], run: claude });
@@ -445,15 +480,19 @@ addEventListener("keydown", (event) => {
   command();
 }, true);
 
-let forked = null; // the file this guest has a copy of their own of
+let copying = null; // the fork this guest has a copy of their own in: when it began
 live.on.session = async () => {
   terminals(live.session.terminals);
-  if (live.proposing() !== forked) {
-    forked = live.proposing();
-    if (forked) await propose(forked, live.proposal);
-    else rejoin();
-    live.proposal = null;
-    if (!forked) poll();
+  forked();
+  const now = (live.proposing() && live.session.fork.started) || null;
+  if (now !== copying) {
+    copying = now;
+    rejoin();
+    const fork = now && await api.fork().catch(() => null);
+    if (fork) {
+      if (live.session.anonymous) await identify();
+      await propose(fork.file, fork);
+    } else poll();
   }
   writable();
   drawWheel();
@@ -474,8 +513,9 @@ await enter(state.files.some(([path]) => path === `${asked}/`) ? asked : "", dec
 // a link to a gist or a repository opens it
 if (linked.has("gist") || linked.has("repo")) openFrom(linked.has("gist") ? `gist:${linked.get("gist")}` : linked.get("repo"));
 
-// a guest says who they are, once
-if (!live.host() && !live.session.anonymous && !localStorage.getItem("peel.name")) {
+// a guest says who they are, once: by name among people who know each other, by ID to the host alone for the public
+if (!live.host() && live.session.anonymous) await identify();
+else if (!live.host() && !localStorage.getItem("peel.name")) {
   const name = await ask({ placeholder: "Your name, as the others will see it" });
   if (name) localStorage.setItem("peel.name", name);
   if (name) live.send({ name });

@@ -164,12 +164,38 @@ refusing it. The session lasts until `peel` stops.
 
 ### Fork
 
-Once live, **⑂ Fork** lets everyone write at once. Each person watching
-gets the file you are in as a copy of their own, free to type in, and what
-they write comes to you as their proposal: the **Proposals** tab lists
-them as they are typed. Click one to put it in the file, where you can run
-it; undo takes it back, and the next one is a click away. **Join** ends
-the fork: everyone is back on the file, following you.
+Once live, **⑂ Fork** lets everyone write at once, and it comes in two
+sizes, by what you have selected when you click it.
+
+- **A hole** (**⑂ Fork selection**): select an expression, or the body of
+  a function, a placeholder like `'todo`. Everyone watching gets the file
+  with that selection marked and selected, and only it is theirs to
+  write: a key that would reach outside it does nothing. Their proposal
+  is what they put in the hole, a line or a few.
+- **The whole file** (**⑂ Fork**, with nothing selected): each person gets
+  the file as a copy of their own, free to change anywhere.
+
+Either way the copies start from the file as it stood when you forked,
+and what each person writes comes to you as their proposal, as they type
+it. **Join** ends the fork: everyone is back on the file, following you.
+
+**Point at the code to read the class.** Where proposals differ from your
+file the editor marks the lines, with a count beside them (`⑂ 12
+proposals`); the hole carries its own (`⑂ 23 proposals, 6 different`).
+Rest the pointer there and a list opens under it: the versions the class
+would put at that spot, the same answer from ten people shown once as
+`×10`, the commonest first, with who wrote each. It fills in as they
+type, and the wheel's button counts along (`⑂ 17 of 23 proposed`). In a
+whole-file fork a proposal is compared with your file line by line, so
+each run of lines somebody changed is its own spot, and pointing at a
+line shows only what people would do to it.
+
+- Click a version to put it in the file, where you can run it; undo takes
+  it back, and the next is a click away.
+- **★** marks a version for a bonus, for everyone who wrote it.
+- `Alt-P` opens the list at the cursor for the keyboard: `↑` `↓` choose,
+  `Enter` puts it in the file, `b` marks it, `Esc` closes.
+- The **Proposals** tab lists them one by one instead, each whole.
 
 - A proposal goes to the host and to nobody else. Guests do not see each
   other's.
@@ -192,10 +218,19 @@ PEEL_TOKEN=… peel /srv/class --no-open --public https://peel.example.edu
   `URL/?join=CODE`, eight characters, to read off a screen; no second port
   is opened. The proxy must pass the `Host` header on unchanged, and
   WebSocket upgrades under `/api/`.
-- Guests are **anonymous**: "guest 7", by the order they came. No name is
-  asked for or kept, there are no accounts, and a guest is a cookie that
-  means nothing once `peel` stops. The server holds your code and, during a
-  fork, the proposals in memory: no student's name, work or grade.
+- Guests are **anonymous** to each other: "guest 7", by the order they
+  came. No name is asked for or kept, and there are no accounts. Each
+  gives a **four-digit ID** instead, once (their browser keeps it): digits
+  you can match to a student and nobody else can. Only you see it, beside
+  what they propose, and the server takes no proposal without one. It is
+  taken on trust, as a sign-in sheet is.
+- **Attendance** is kept by those IDs in `.peel/attendance.jsonl`: who
+  gave an ID, the forks you held, who answered each (their first proposal
+  in it), and the bonuses you marked, with the proposal that earned one.
+  **Attendance .csv** in the Proposals tab (`GET /api/attendance`) sums it
+  up, a row for each ID on each day: `date,id,forks,answered,bonus`.
+  Nothing else a guest writes is kept: proposals live in memory until
+  Join. One run admits 2,000 guests.
 - The host's link is `URL/?token=…`, printed at startup. Whoever has it has
   your terminals on that machine: keep it as a password, set `PEEL_TOKEN`
   so it outlives a restart, and run `peel` in a container (`Dockerfile`)
@@ -279,6 +314,7 @@ src/server.rs    the HTTP API, and who may use it
 src/pty.rs       terminals, shared by the session
 src/lsp.rs       language servers, carried to the page
 src/live.rs      the session: people, the driver, the link to join, a fork's proposals
+src/attendance.rs  who was here, what they answered, what earned a bonus; the CSV
 src/journal.rs   the journal, and Claude Code's hook
 web/api.js       the seam: the server's API, or browser.js
 web/browser.js   Peel with no server: files, terminals, programs in the page
@@ -290,6 +326,7 @@ web/lsp.js       language servers, as Monaco's markers and providers
 web/main.js      the page, wired up        web/editor.js  Monaco, tabs, following
 web/dock.js      terminal tabs             web/files.js   the explorer
 web/live.js      the session, in the page  web/usage.js   the AI usage panel
+web/solutions.js a fork's proposals, gathered and counted where the host points
 web/emacs.js, paredit.js, sexp.js          Emacs keys and structured editing
 web/zip.js       a zip, written in the page
 web/vendor/      Monaco and xterm.js (web/vendor.sh fetches them), Puffin's
@@ -311,8 +348,9 @@ carries it inside the binary.
 - Sync with a real token, by anyone but the tests (`tests/github.test.mjs`
   plays GitHub's part).
 - Claude in the browser edition: Claude Code needs a computer to run on.
-- A way to end a live session without stopping `peel`, and a limit on how
-  many may join one.
+- A way to end a live session without stopping `peel`.
+- IDs the server can check. A guest types any four digits: a list of the
+  class's IDs to hold them to would catch a typo and a borrowed number.
 - Guests running their own proposal in a fork: the page could, with the
   browser edition's Python and Racket, but does not yet.
 - The `Dockerfile` has been written and not yet built.

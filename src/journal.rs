@@ -28,10 +28,20 @@ pub const FILE: &str = ".peel/ai-usage.jsonl";
 /// Claude's name as a driver.
 pub const CLAUDE: &str = "Claude";
 
+/// The local time, as every record is stamped.
+pub fn now() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
 /// Append `event`, stamped with the local time.
-pub fn append(root: &Path, mut event: Value) -> std::io::Result<()> {
-    event["t"] = json!(chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false));
-    let path = root.join(FILE);
+pub fn append(root: &Path, event: Value) -> std::io::Result<()> {
+    record(root, FILE, event)
+}
+
+/// Append `event`, stamped, to the record `file` of the project (this one, or attendance.rs's).
+pub fn record(root: &Path, file: &str, mut event: Value) -> std::io::Result<()> {
+    event["t"] = json!(now());
+    let path = root.join(file);
     std::fs::create_dir_all(path.parent().unwrap())?;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(format!("{event}\n").as_bytes())

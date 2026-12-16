@@ -11,6 +11,9 @@
 //!   /api/pty                       the terminals (pty.rs)
 //!   /api/live, POST /api/share     the live session (live.rs)
 //!   GET    /api/proposals          what guests have proposed in a fork: the host's to read
+//!   GET    /api/fork               the fork a guest is in: what they write a copy of
+//!   POST   /api/bonus?guest=N&on=B  the host marks guest N's proposal for a bonus, or unmarks it
+//!   GET    /api/attendance         who was here, what they answered and earned, as CSV (attendance.rs)
 //!
 //! Every request must carry a cookie that says who it is from, and come
 //! from the editor's own page: the API can run commands. The link printed
@@ -80,6 +83,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/live", get(live::connect))
         .route("/api/share", post(live::share))
         .route("/api/proposals", get(live::proposals))
+        .route("/api/fork", get(live::fork))
+        .route("/api/bonus", post(live::bonus))
+        .route("/api/attendance", get(attendance))
         .fallback(asset)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -95,7 +101,7 @@ fn guest_may(app: &App, me: Me, request: &Request) -> bool {
     let params = Query::<Params>::try_from_uri(request.uri()).map(|Query(params)| params).unwrap_or_default();
     let visible = !params.values().any(|value| hidden(value));
     match (request.method(), request.uri().path()) {
-        (&Method::GET, "/api/state" | "/api/live" | "/api/pty") => true,
+        (&Method::GET, "/api/state" | "/api/live" | "/api/pty" | "/api/fork") => true,
         (&Method::GET, "/api/file") => visible,
         (_, "/api/file" | "/api/rename") => visible && app.live.drives(me),
         (&Method::GET, path) => !path.starts_with("/api/"),
@@ -240,6 +246,11 @@ async fn rename(State(app): State<Arc<App>>, Query(params): Query<Params>) -> Ou
 
 async fn record(State(app): State<Arc<App>>, Json(event): Json<Value>) -> Outcome<()> {
     journal::append(&app.root, event).map_err(failed)
+}
+
+async fn attendance(State(app): State<Arc<App>>) -> Response {
+    let disposition = format!("attachment; filename=\"attendance-{}.csv\"", chrono::Local::now().format("%Y%m%d"));
+    ([(CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()), (CONTENT_DISPOSITION, disposition)], crate::attendance::csv(&app.root)).into_response()
 }
 
 async fn zip(State(app): State<Arc<App>>, Query(params): Query<Params>) -> Outcome<Response> {

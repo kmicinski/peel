@@ -4,6 +4,7 @@
 //! `peel hook ROOT DRIVER` is the Claude Code hook that journals AI
 //! usage and keeps Claude from changing files unless it is driving.
 
+mod attendance;
 mod journal;
 mod live;
 mod lsp;
