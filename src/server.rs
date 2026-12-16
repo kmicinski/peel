@@ -10,6 +10,7 @@
 //!   GET    /api/zip?path=DIR       DIR as a zip, with the journal: a submission
 //!   /api/pty                       the terminals (pty.rs)
 //!   /api/live, POST /api/share     the live session (live.rs)
+//!   GET    /api/proposals          what guests have proposed in a fork: the host's to read
 //!
 //! Every request must carry a cookie that says who it is from, and come
 //! from the editor's own page: the API can run commands. The link printed
@@ -41,6 +42,9 @@ pub struct App {
     pub token: String,
     /// The host's name in a live session.
     pub host: String,
+    /// The address the public reaches this at, when peel is served for them
+    /// (`--public`): guests are then anonymous, and join through this door.
+    pub public: Option<String>,
     pub live: Live,
     /// The settings file the Claude button passes to `claude --settings`.
     pub claude_settings: PathBuf,
@@ -75,6 +79,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/lsp", get(lsp::connect))
         .route("/api/live", get(live::connect))
         .route("/api/share", post(live::share))
+        .route("/api/proposals", get(live::proposals))
         .fallback(asset)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -107,8 +112,9 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
         _ => None,
     };
     if let Some(secret) = secret {
-        let set = format!("{cookie}={secret}; HttpOnly; SameSite=Strict; Path=/");
-        return (StatusCode::SEE_OTHER, [(SET_COOKIE, set), (LOCATION, "/".to_owned())]).into_response();
+        let secure = if app.public.as_ref().is_some_and(|public| public.starts_with("https:")) { "; Secure" } else { "" };
+        let set = format!("{cookie}={secret}; HttpOnly; SameSite=Strict; Path=/{secure}");
+        return (StatusCode::SEE_OTHER, [(SET_COOKIE, set), (LOCATION, request.uri().path().to_owned())]).into_response();
     }
     let me = {
         let header = |name| request.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or("");

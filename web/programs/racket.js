@@ -80,7 +80,14 @@ const start = (before, own, io) => new Promise((resolve) => {
       end(1);
     }
   };
-  worker.onerror = (event) => { io.out(`${event.message}\n`); end(1); };
+  // one of Racket's own threads failing says nothing of use, and in practice is storage refused
+  worker.onerror = (event) => {
+    const message = String(event.message ?? "");
+    io.out(/^$|\[object|UnknownError|SecurityError/.test(message)
+      ? "Racket could not start. It keeps files in the browser's storage, which a private window does not give it: try an ordinary one.\n"
+      : `Racket stopped: ${message}\n`);
+    end(1);
+  };
 
   // Racket has no flag for the directory to run in, so the first thing it
   // evaluates goes there, and has what is printed sent as it is printed:

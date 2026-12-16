@@ -110,7 +110,7 @@ pub async fn start(State(app): State<Arc<App>>, Query(params): Query<Params>) ->
     let terminal = Arc::new(Terminal { name: name.clone(), id: NEXT.fetch_add(1, Ordering::Relaxed), output: broadcast::channel(256).0, state: Mutex::new(state) });
     end(&app, &name);
     app.live.terminals(|all| all.push(terminal.clone()));
-    app.live.announce();
+    app.live.announce(&app);
     // the pty is blocking: a thread reads it out, then reports the exit
     std::thread::spawn(move || {
         let mut buffer = [0u8; 8192];
@@ -124,14 +124,14 @@ pub async fn start(State(app): State<Arc<App>>, Query(params): Query<Params>) ->
         if !command.is_empty() {
             app.live.note(&app, "ran", serde_json::json!({ "command": command, "code": code }));
         }
-        app.live.announce();
+        app.live.announce(&app);
     });
     Ok(())
 }
 
 pub async fn stop(State(app): State<Arc<App>>, Query(params): Query<Params>) {
     end(&app, params.get("name").map_or("", String::as_str));
-    app.live.announce();
+    app.live.announce(&app);
 }
 
 pub async fn attach(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Query(params): Query<Params>, upgrade: WebSocketUpgrade) -> Response {
@@ -165,7 +165,7 @@ pub async fn attach(State(app): State<Arc<App>>, Extension(me): Extension<Me>, Q
                             state.size = wide;
                             let _ = state.master.resize(size(wide));
                         }
-                        app.live.announce();
+                        app.live.announce(&app);
                     }
                     Some(Ok(_)) => {}
                     _ => break,

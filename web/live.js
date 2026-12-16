@@ -3,7 +3,9 @@
 //
 //   await connect()      resolves once the session is known
 //   live.me              who this page is: 0 is the host
-//   live.session         { people: [[id, name]], driver, asking, link, terminals }
+//   live.session         { people: [[id, name]], driver, asking, link, terminals, fork, anonymous }
+//   live.proposing()     the path this page writes a copy of its own of, in a fork (a guest's), else null
+//   live.proposal        what this page had proposed, when it comes back to a fork
 //   live.host()  live.driving()  live.name(id)
 //   live.leading()       this page is the one the others watch: the driver's, or the host's while Claude drives
 //   live.send(message)   say something to the server
@@ -15,7 +17,9 @@ let socket;
 
 export const live = {
   me: null,
-  session: { people: [], driver: 0, asking: null, link: null, terminals: [] },
+  session: { people: [], driver: 0, asking: null, link: null, terminals: [], fork: null, anonymous: false },
+  proposal: null,
+  proposing: () => (live.me !== 0 && live.session.fork?.file) || null,
   on: { session() {}, view() {}, edit() {}, journal() {} },
   host: () => live.me === 0,
   driving: () => live.session.driver === live.me,
@@ -33,6 +37,7 @@ export function connect() {
       const message = JSON.parse(data);
       if ("you" in message) {
         live.me = message.you;
+        live.proposal = message.proposal ?? null;
         document.body.classList.toggle("guest", !live.host());
         if (localStorage.getItem("peel.name")) live.send({ name: localStorage.getItem("peel.name") });
         if (message.view) live.on.view(message.view);
@@ -41,7 +46,8 @@ export function connect() {
         live.on.session();
         resolve();
       } else if (message.from !== live.me) {
-        for (const kind of ["view", "edit", "journal"]) if (message[kind]) live.on[kind](message[kind]);
+        // in a fork a guest is on a copy of their own: the driver's moves are not theirs to follow
+        for (const kind of ["view", "edit", "journal"]) if (message[kind] && (kind === "journal" || !live.proposing())) live.on[kind](message[kind]);
       }
     };
     socket.onclose = () => setTimeout(connect, 1000);

@@ -6,19 +6,26 @@
 // from its own site and to the page itself.
 //
 // Under these headers the page may still fetch from other sites that allow
-// it (CORS: GitHub's API, the Rust playground, Pyodide's CDN), and nothing
-// else from elsewhere.
+// it (CORS: GitHub's API, the Rust playground), and nothing else from
+// elsewhere. Safari goes further and refuses a worker any script from
+// another site unless the response says it may be embedded, which Pyodide's
+// CDN does not say: so what comes from there is fetched here, with CORS,
+// and handed on saying so.
+
+const CDN = "https://cdn.jsdelivr.net";
 
 addEventListener("install", () => skipWaiting());
 addEventListener("activate", (event) => event.waitUntil(clients.claim()));
 
 addEventListener("fetch", (event) => {
   const { request } = event;
-  if (new URL(request.url).origin !== location.origin) return; // the browser's own business
-  event.respondWith(fetch(request).then((response) => {
+  const { origin } = new URL(request.url);
+  if (origin !== location.origin && (origin !== CDN || request.method !== "GET")) return; // the browser's own business
+  event.respondWith(fetch(origin === CDN ? request.url : request).then((response) => {
     const headers = new Headers(response.headers);
     headers.set("Cross-Origin-Opener-Policy", "same-origin");
     headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin");
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }));
 });

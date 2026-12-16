@@ -118,7 +118,7 @@ const worker = (script) => (argv, io) => new Promise((resolve) => {
     else if ("write" in data) for (const [path, text] of Object.entries(data.write)) io.work.write(path, text);
     else resolve(data.exit);
   };
-  program.onerror = (event) => { io.out(`${event.message}\n`); resolve(1); };
+  program.onerror = (event) => { io.out(`${event.message ?? "this program could not be loaded: reload the page and try again"}\n`); resolve(1); };
   program.postMessage({ argv, cwd: io.cwd, files: Object.fromEntries(io.work.list().filter(kept).map((path) => [path, io.work.read(path)])) });
 });
 

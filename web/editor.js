@@ -14,7 +14,11 @@
 // In a live session (live.js) only the driver's editor can be typed in.
 // The driver's moves and edits go out as they happen, and everyone else's
 // editor follows: follow(view), apply(edit), and writable() when the wheel
-// changes hands.
+// changes hands. In a fork a guest writes a copy of the forked file that
+// is theirs alone: propose(path, text) frees it, what they type goes to
+// the host as their proposal and never to the disk, and rejoin() gives
+// the copy up for the file. replace(path, text) is the host putting a
+// proposal into the file, as one edit that undo takes back.
 //   editor, monaco      Monaco's, for the status bar and commands
 
 import { api } from "./api.js";
@@ -41,7 +45,7 @@ export const opened = () => [...files.keys()];
 export const changedLine = (path) => files.get(path)?.changed;
 
 export function writable() {
-  editor.updateOptions({ readOnly: !live.driving() || Boolean(files.get(active)?.binary) });
+  editor.updateOptions({ readOnly: !(live.driving() || (active && live.proposing() === active)) || Boolean(files.get(active)?.binary) });
 }
 
 // Where the one the others watch is: the file, and the selection as Monaco's four numbers.
@@ -180,6 +184,12 @@ async function load(path) {
   const file = { model, binary, mtime: mtimes.get(path) };
   model.onDidChangeContent(({ changes }) => {
     if (file.loading || binary) return;
+    if (live.proposing() === path) {
+      file.proposed = true;
+      clearTimeout(file.timer);
+      file.timer = setTimeout(() => live.send({ propose: model.getValue() }), 400);
+      return;
+    }
     live.send({ edit: { file: path, changes: changes.map(({ rangeOffset, rangeLength, text }) => ({ offset: rangeOffset, length: rangeLength, text })) } });
     file.unsaved = true;
     clearTimeout(file.timer);
@@ -204,6 +214,33 @@ export async function show(path, line, column = 1) {
   if (document.getElementById("palette").hidden) editor.focus(); // not out of a question being answered
   view();
   changed();
+}
+
+// A fork of `path` began: this guest's copy of it, as they left it if they had one.
+export async function propose(path, text) {
+  const file = await show(path).then(() => files.get(path), () => null); // a guest cannot open every file
+  if (!file || text === null || text === file.model.getValue()) return;
+  file.proposed = file.loading = true;
+  file.model.setValue(text);
+  file.loading = false;
+}
+
+// The fork ended: the copies go, and the next reload brings the file back.
+export function rejoin() {
+  for (const file of files.values()) {
+    if (!file.proposed) continue;
+    clearTimeout(file.timer);
+    file.proposed = false;
+    file.mtime = -1;
+  }
+  writable();
+}
+
+export async function replace(path, text) {
+  await show(path);
+  editor.pushUndoStop();
+  editor.executeEdits("peel", [{ range: editor.getModel().getFullModelRange(), text }]);
+  editor.pushUndoStop();
 }
 
 // Lines pointed out (by Claude, or from the AI usage panel), marked as
@@ -252,7 +289,7 @@ export async function reload(polled) {
   for (const [path, file] of files) {
     const mtime = polled.get(path);
     // not under the driver's hands: their edits arrive before the disk has them
-    if (file.unsaved || mtime === file.mtime || Date.now() - (file.live ?? 0) < 1500) continue;
+    if (file.proposed || file.unsaved || mtime === file.mtime || Date.now() - (file.live ?? 0) < 1500) continue;
     if (mtime === undefined) {
       if (file.mtime !== undefined) close(path);
       continue;

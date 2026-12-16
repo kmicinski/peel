@@ -207,6 +207,9 @@ main { flex: 1; min-height: 0; display: flex; }
 /* lines pointed out in the editor (highlight in editor.js) */
 .pointed { background: color-mix(in srgb, var(--yellow) 28%, transparent); }
 .usage .paste .what { color: var(--orange); }
+.usage .proposal { margin-top: 8px; }
+.usage .proposal .what { max-height: 7.5em; overflow: hidden; border-left: 2px solid var(--border); padding-left: 8px; cursor: pointer; }
+.usage .proposal .what:hover { border-color: var(--blue); }
 .usage .drive { margin-top: 8px; }
 .usage .drive .what { font: 600 12px var(--sans); color: var(--strong); }
 .usage .drive.claude .what { color: var(--violet); }
@@ -260,3 +263,17 @@ footer .switch.on { color: var(--blue); font-weight: 600; }
 #palette ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 300px; overflow: auto; }
 #palette li { padding: 3px 8px; font: 12px var(--mono); border-radius: 4px; cursor: pointer; }
 #palette li.chosen { background: var(--blue); color: #fdf6e3; }
+
+/* ---- A phone ------------------------------------------------------------ */
+
+@media (max-width: 700px) {
+  html, body { height: 100dvh; }
+  header { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  header .spacer { display: none; }
+  .actions { gap: 6px; }
+  .project { margin-right: 0; }
+  button { padding: 5px 9px; }
+  #files { width: 96px; }
+  #dock { height: 42%; }
+  footer { overflow-x: auto; white-space: nowrap; }
+}

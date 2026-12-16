@@ -23,8 +23,10 @@ opens it. `peel https://github.com/you/repo.git` clones the repository
 here first. `peel --help` for the rest.
 
 **As a web page**, with nothing installed and no server anywhere: `web/` is
-the whole site, and any static host serves it (GitHub Pages:
-`.github/workflows/pages.yml`). Files stay in the student's browser, Python
+the whole site, and any static host serves it. This repository is one, as
+it stands: GitHub Pages, set to deploy from the `main` branch, serves
+<https://kmicinski.com/peel/> (`index.html` at the top sends a visitor on to
+`web/`, and `.nojekyll` has the files served untouched). Files stay in the student's browser, Python
 runs in the page, and sync goes straight from the browser to GitHub. See
 [In the browser](#in-the-browser) for what that edition can and cannot do.
 
@@ -160,6 +162,47 @@ front. macOS asks once whether `peel` may accept incoming connections;
 say yes. Go live tries its own link, and says so when a firewall is
 refusing it. The session lasts until `peel` stops.
 
+### Fork
+
+Once live, **⑂ Fork** lets everyone write at once. Each person watching
+gets the file you are in as a copy of their own, free to type in, and what
+they write comes to you as their proposal: the **Proposals** tab lists
+them as they are typed. Click one to put it in the file, where you can run
+it; undo takes it back, and the next one is a click away. **Join** ends
+the fork: everyone is back on the file, following you.
+
+- A proposal goes to the host and to nobody else. Guests do not see each
+  other's.
+- Proposals are kept in memory, by guest, until Join or until `peel`
+  stops. Nothing a guest writes reaches the disk unless you put it there.
+- Guests cannot run their copy: only the host runs anything.
+- You keep the wheel through a fork, and can go on editing the file:
+  nobody's copy moves under them.
+
+### On a server
+
+For a class beyond your own network, run `peel` on a machine they can
+reach, behind a proxy that speaks HTTPS:
+
+```
+PEEL_TOKEN=… peel /srv/class --no-open --public https://peel.example.edu
+```
+
+- `--public URL` says where people reach it. Go live's link is then
+  `URL/?join=CODE`, eight characters, to read off a screen; no second port
+  is opened. The proxy must pass the `Host` header on unchanged, and
+  WebSocket upgrades under `/api/`.
+- Guests are **anonymous**: "guest 7", by the order they came. No name is
+  asked for or kept, there are no accounts, and a guest is a cookie that
+  means nothing once `peel` stops. The server holds your code and, during a
+  fork, the proposals in memory: no student's name, work or grade.
+- The host's link is `URL/?token=…`, printed at startup. Whoever has it has
+  your terminals on that machine: keep it as a password, set `PEEL_TOKEN`
+  so it outlives a restart, and run `peel` in a container (`Dockerfile`)
+  or as a user with nothing else to reach.
+- `--bind ADDRESS` listens somewhere other than `127.0.0.1` (a container
+  needs `0.0.0.0`).
+
 ## Claude, and the record of AI use
 
 **✳ Claude** starts Claude Code in a terminal, signed in with your own
@@ -214,8 +257,9 @@ code.
 | Puffin | Runs in the page, whole: Puffin's own compiler, compiled to bytecode, on a WebAssembly build of its VM (`web/vendor/puffin`, under 3 MB, served with Peel). Run and the REPL work, with the file's definitions loaded. `(read)` reads nothing. |
 | Racket | Runs in the page: Racket CS itself (9.2), built for WebAssembly with `rackunit` and `raco test` (`web/vendor/racket`, served with Peel). Run, Test and the REPL work, with `read-line` from the terminal and files that require each other. It is 87 MB, fetched the first time something is run (about 30 MB where the host compresses) and kept by the browser; after that a run starts in about a second, a test in five. No language server, no packages beyond those, no `racket/gui` or `racket/draw`. |
 | Terminal | A prompt for the programs there are (`python3`, `racket`, `raco`, `puffin`, `playground`), not a shell. |
-| First visit | The page loads twice, once to install a service worker (`web/isolate.js`). Racket shares memory between its threads, which a browser allows only to a page served with two headers that a host of plain files cannot send; the worker adds them. It touches nothing but this site's own responses. |
+| First visit | The page loads twice, once to install a service worker (`web/isolate.js`). (It also hands on Pyodide from its CDN marked as embeddable, which Safari insists on.) Racket shares memory between its threads, which a browser allows only to a page served with two headers that a host of plain files cannot send; the worker adds them. It touches nothing but this site's own responses. |
 | GitHub | Sync through the API, with a token the student makes and pastes. GitHub offers a page no sign-in without a server; the token stays in the browser and goes only to `api.github.com`. Public gists and repositories open with no account. |
+| Private windows | Racket does not start in one: it needs the browser's storage. Python, Puffin and Rust do. |
 | Not there | Claude and the wheel, live sessions, language servers. |
 
 ## Safety
@@ -234,7 +278,7 @@ src/main.rs      the command line: open or clone a project, serve it
 src/server.rs    the HTTP API, and who may use it
 src/pty.rs       terminals, shared by the session
 src/lsp.rs       language servers, carried to the page
-src/live.rs      the session: people, the driver, the link to join
+src/live.rs      the session: people, the driver, the link to join, a fork's proposals
 src/journal.rs   the journal, and Claude Code's hook
 web/api.js       the seam: the server's API, or browser.js
 web/browser.js   Peel with no server: files, terminals, programs in the page
@@ -261,12 +305,17 @@ carries it inside the binary.
 
 ## Not yet
 
-- The browser edition on a real host. It has only been run from
-  `localhost`: on GitHub Pages the service worker, and files of 61 MB and
-  27 MB, are untried.
+- The browser edition on a real iPhone. It runs on GitHub Pages in Chrome
+  and in Safari's engine on a Mac, laid out for a phone; Racket's memory on
+  a phone itself is untried.
+- Sync with a real token, by anyone but the tests (`tests/github.test.mjs`
+  plays GitHub's part).
 - Claude in the browser edition: Claude Code needs a computer to run on.
-- A relay, so live sessions work across networks, and a way to end one
-  without stopping `peel`.
+- A way to end a live session without stopping `peel`, and a limit on how
+  many may join one.
+- Guests running their own proposal in a fork: the page could, with the
+  browser edition's Python and Racket, but does not yet.
+- The `Dockerfile` has been written and not yet built.
 - Sign-in to GitHub without a pasted token: it needs a small server to
   exchange the code, which the static edition is there to avoid.
 - Windows: written to work there (ConPTY, `cmd /C`), never run there. A

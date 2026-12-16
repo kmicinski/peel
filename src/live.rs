@@ -9,14 +9,28 @@
 //! cookie of their own, and may then look, and edit while driving. Only
 //! the host runs commands, and guests never see dotfiles (server.rs guard).
 //!
+//! A fork lets everyone write at once without breaking that. The host
+//! forks a file: each guest's editor comes free on a copy of their own,
+//! which goes nowhere but here, as their proposal. Proposals are kept in
+//! memory, by guest number, and only the host may read them
+//! (GET /api/proposals). The file itself still has one writer: the host,
+//! who may put a proposal into it. Ending the fork forgets them all.
+//!
+//! Served for the public (`peel --public URL`), guests are anonymous:
+//! "guest 7", with no name asked or kept, and the link to join is short
+//! enough to read off a screen.
+//!
 //! Every page holds /api/live open. It hears, as JSON:
-//!   {"you": id, "view": …}          once: who it is, and where the driver is
-//!   {"session": {people, driver, asking, link, terminals}}   on every change
+//!   {"you": id, "view": …, "proposal": …}   once: who it is, where the driver is, and what it had proposed
+//!   {"session": {people, driver, asking, link, terminals, fork, anonymous}}   on every change;
+//!                                   fork is {file, proposals: how many} or null
 //!   {"from": id, "view": …}, {"from": id, "edit": …}   the driver's, relayed
 //!   {"journal": event}              each new line of the journal (journal.rs)
 //! and says:
 //!   {"name": …}   {"view": …}   {"edit": …}   {"ask": true}
 //!   {"drive": 0 | id | "claude"}    the host, to anyone; a guest, to give it back
+//!   {"fork": path | null}           the host: fork that file, or end the fork
+//!   {"propose": text}               a guest, during a fork: their copy, whole
 
 use crate::server::{App, failed};
 use crate::{journal, pty};
@@ -24,6 +38,7 @@ use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use axum::Json;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
@@ -54,10 +69,16 @@ struct Inner {
     /// driver by name and the command that last finished with its exit code.
     session: Value,
     asking: Option<u64>,
+    /// The file forked, and each guest's copy of it.
+    fork: Option<String>,
+    proposals: BTreeMap<u64, String>,
     /// Where the driver last was, for whoever joins.
     view: Value,
     terminals: Vec<Arc<pty::Terminal>>,
 }
+
+/// The most a proposal may be: a file of source, not a place to keep things.
+const PROPOSAL: usize = 100_000;
 
 /// 128 bits nobody else can guess, from the standard library's hash seeds.
 pub fn secret() -> String {
@@ -81,6 +102,8 @@ impl Live {
             driver: json!(0),
             session: json!({}),
             asking: None,
+            fork: None,
+            proposals: BTreeMap::new(),
             view: Value::Null,
             terminals: Vec::new(),
         };
@@ -117,13 +140,15 @@ impl Live {
     }
 
     /// Tell every page how the session stands.
-    pub fn announce(&self) {
+    pub fn announce(&self, app: &App) {
         let inner = self.inner.lock().unwrap();
         let session = json!({
             "people": inner.here.iter().map(|(id, (name, _))| json!([id, name])).collect::<Vec<_>>(),
             "driver": inner.driver,
             "asking": inner.asking,
             "link": inner.link,
+            "fork": inner.fork.as_ref().map(|file| json!({ "file": file, "proposals": inner.proposals.len() })),
+            "anonymous": app.public.is_some(),
             "terminals": inner.terminals.iter().map(|terminal| terminal.describe()).collect::<Vec<_>>(),
         });
         let _ = self.events.send(json!({ "session": session }).to_string());
@@ -149,22 +174,39 @@ impl Live {
         if journaled {
             let _ = journal::append(&app.root, json!({ "kind": "drive", "who": name }));
         }
-        self.announce();
+        self.announce(app);
     }
 
     /// What a page said.
     fn hear(&self, app: &App, me: Me, text: &str) {
         let Ok(mut said) = serde_json::from_str::<Value>(text) else { return };
         let host = me.0 == 0;
-        if let Some(name) = said["name"].as_str() {
+        if said.get("fork").is_some() {
+            if host {
+                {
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.fork = said["fork"].as_str().map(str::to_owned);
+                    inner.proposals.clear();
+                }
+                self.drive(app, json!(0), false); // the file itself stays the host's, who may put a proposal into it
+            }
+        } else if let Some(text) = said["propose"].as_str() {
+            let new = {
+                let mut inner = self.inner.lock().unwrap();
+                inner.fork.is_some() && !host && text.len() <= PROPOSAL && inner.proposals.insert(me.0, text.to_owned()).is_none()
+            };
+            if new {
+                self.announce(app);
+            }
+        } else if let Some(name) = said["name"].as_str().filter(|_| host || app.public.is_none()) {
             let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
             if let Some(person) = self.inner.lock().unwrap().here.get_mut(&me.0) {
                 person.0 = name;
             }
-            self.announce();
+            self.announce(app);
         } else if said["ask"] == true {
             self.inner.lock().unwrap().asking = Some(me.0);
-            self.announce();
+            self.announce(app);
         } else if !said["drive"].is_null() {
             // the host gives the wheel to anyone; a guest only gives it back
             if host || (self.drives(me) && said["drive"] == 0) {
@@ -192,12 +234,12 @@ pub async fn connect(State(app): State<Arc<App>>, Extension(me): Extension<Me>, 
             let mut inner = app.live.inner.lock().unwrap();
             let name = if me.0 == 0 { app.host.clone() } else { format!("guest {}", me.0) };
             inner.here.entry(me.0).or_insert((name, 0)).1 += 1;
-            inner.view.clone()
+            json!({ "you": me.0, "view": inner.view, "proposal": inner.proposals.get(&me.0) })
         };
-        if socket.send(Message::Text(json!({ "you": me.0, "view": view }).to_string().into())).await.is_err() {
+        if socket.send(Message::Text(view.to_string().into())).await.is_err() {
             return;
         }
-        app.live.announce();
+        app.live.announce(&app);
         loop {
             tokio::select! {
                 event = events.recv() => match event {
@@ -221,7 +263,7 @@ pub async fn connect(State(app): State<Arc<App>>, Extension(me): Extension<Me>, 
             }
             pages == 0 && me.0 != 0 && inner.driver == json!(me.0)
         };
-        if left_driving { app.live.drive(&app, json!(0), true) } else { app.live.announce() }
+        if left_driving { app.live.drive(&app, json!(0), true) } else { app.live.announce(&app) }
     })
 }
 
@@ -231,20 +273,34 @@ pub async fn share(State(app): State<Arc<App>>) -> Result<String, (StatusCode, S
     let link = match shared {
         Some(link) => link,
         None => {
-            let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.map_err(failed)?;
-            let join = secret();
-            let link = format!("http://{}:{}/?join={join}", address(), listener.local_addr().map_err(failed)?.port());
+            // served for the public already: the same door, and a link short enough to read off a screen
+            let (join, link, listener) = match &app.public {
+                Some(public) => {
+                    let join = secret()[..8].to_owned();
+                    (join.clone(), format!("{public}/?join={join}"), None)
+                }
+                None => {
+                    let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.map_err(failed)?;
+                    let join = secret();
+                    (join.clone(), format!("http://{}:{}/?join={join}", address(), listener.local_addr().map_err(failed)?.port()), Some(listener))
+                }
+            };
             {
                 let mut inner = app.live.inner.lock().unwrap();
                 inner.join = Some(join);
                 inner.link = Some(link.clone());
             }
-            let router = crate::server::router(app.clone());
-            tokio::spawn(async move { axum::serve(listener, router).await });
-            app.live.announce();
+            if let Some(listener) = listener {
+                let router = crate::server::router(app.clone());
+                tokio::spawn(async move { axum::serve(listener, router).await });
+            }
+            app.live.announce(&app);
             link
         }
     };
+    if app.public.is_some() {
+        return Ok(link);
+    }
     let port: u16 = link.rsplit(':').next().and_then(|rest| rest.split('/').next()).and_then(|port| port.parse().ok()).unwrap_or(0);
     // A firewall that blocks peel lets the connection open and then drops it,
     // so the link looks fine and nobody can use it: try it from here, and say.
@@ -258,6 +314,13 @@ pub async fn share(State(app): State<Arc<App>>) -> Result<String, (StatusCode, S
         return Ok(format!("{link}\nThis computer's firewall is refusing connections to peel, so the link will not open yet. On a Mac: System Settings › Network › Firewall › Options, set peel to \"Allow incoming connections\". On this computer itself, http://localhost:{port}/?join=… works meanwhile."));
     }
     Ok(link)
+}
+
+/// What has been proposed in the fork, for the host: [[guest, name, text]].
+pub async fn proposals(State(app): State<Arc<App>>) -> Json<Value> {
+    let inner = app.live.inner.lock().unwrap();
+    let name = |id: &u64| inner.here.get(id).map_or(format!("guest {id}"), |(name, _)| name.clone());
+    Json(json!(inner.proposals.iter().map(|(id, text)| json!([id, name(id), text])).collect::<Vec<_>>()))
 }
 
 /// Every new line of the journal goes to every page, as it is written.

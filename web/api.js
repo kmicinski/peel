@@ -19,6 +19,8 @@ const server = {
   terminal: (method, params) => request("pty", params, { method }),
   // open the session to others: answers the link to join by, and under it anything to warn of
   share: () => request("share", {}, { method: "POST" }).then((response) => response.text()),
+  // what guests have proposed in a fork, for the host: [[guest, name, text]]
+  proposals: () => request("proposals").then((response) => response.json()),
   state: () => request("state").then((response) => response.json()),
   read: (path) => request("file", { path }).then((response) => response.text()),
   // answers the file's new modification time

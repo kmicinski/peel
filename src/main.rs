@@ -1,5 +1,6 @@
-//! `peel [DIR | GIT-URL] [--port N] [--no-open]`: serve the editor for
-//! one project directory on 127.0.0.1 and print the link to open.
+//! `peel [DIR | GIT-URL] [--port N] [--no-open] [--bind ADDRESS] [--public URL]`:
+//! serve the editor for one project directory on 127.0.0.1 and print the
+//! link to open.
 //! `peel hook ROOT DRIVER` is the Claude Code hook that journals AI
 //! usage and keeps Claude from changing files unless it is driving.
 
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: peel [DIR | GIT-URL] [--port N] [--no-open]
+const USAGE: &str = "usage: peel [DIR | GIT-URL] [--port N] [--no-open] [--bind ADDRESS] [--public URL]
 
 Edit, run and test the project in DIR (default: the current directory; made
 if it is not there) in the browser. Given a git URL, clone it here first.
@@ -21,6 +22,11 @@ The editor listens on 127.0.0.1:N (default 7352) and opens in your browser.
 
   --port N     listen on port N
   --no-open    print the link without opening a browser
+  --bind ADDRESS   listen there instead of 127.0.0.1 (0.0.0.0 in a container)
+  --public URL     peel is on a server, reached at URL through a proxy that
+               speaks HTTPS: Go live's link is URL/?join=CODE, and the
+               people who join are anonymous. PEEL_TOKEN in the environment
+               is the host's token, so the host's link outlives a restart.
 
 In the editor, Go live gives a link others on your network can watch by, and
 ask to drive. Let Claude drive hands Claude Code the wheel.
@@ -34,15 +40,19 @@ struct Options {
     target: String,
     port: u16,
     open: bool,
+    bind: String,
+    public: Option<String>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
-    let mut options = Options { target: ".".to_owned(), port: 7352, open: true };
+    let mut options = Options { target: ".".to_owned(), port: 7352, open: true, bind: "127.0.0.1".to_owned(), public: None };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => options.port = args.next().and_then(|port| port.parse().ok()).ok_or("--port needs a number")?,
             "--no-open" => options.open = false,
+            "--bind" => options.bind = args.next().ok_or("--bind needs an address")?.clone(),
+            "--public" => options.public = Some(args.next().ok_or("--public needs the address people reach this at")?.trim_end_matches('/').to_owned()),
             flag if flag.starts_with('-') => return Err(USAGE.to_owned()),
             target => options.target = target.to_owned(),
         }
@@ -73,22 +83,22 @@ fn open(url: &str) {
 async fn serve(options: Options) -> Result<(), String> {
     let root = project(&options.target)?;
     // the port asked for, or any free one when it is taken
-    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await {
+    let listener = match tokio::net::TcpListener::bind((options.bind.as_str(), options.port)).await {
         Ok(listener) => listener,
-        Err(_) => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| format!("cannot listen: {error}"))?,
+        Err(_) => tokio::net::TcpListener::bind((options.bind.as_str(), 0)).await.map_err(|error| format!("cannot listen: {error}"))?,
     };
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     let claude_settings = std::env::temp_dir().join(format!("peel-{port}-claude.json"));
     let session_file = std::env::temp_dir().join(format!("peel-{port}-session.json"));
     std::fs::write(&claude_settings, journal::claude_settings(&root, &session_file).to_string()).map_err(|error| error.to_string())?;
-    let token = live::secret();
+    let token = std::env::var("PEEL_TOKEN").ok().filter(|token| token.len() >= 16).unwrap_or_else(live::secret);
     let host = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "host".to_owned());
-    let app = Arc::new(server::App { root, port, live: live::Live::new(&token), token, host, claude_settings, session_file });
+    let app = Arc::new(server::App { root, port, public: options.public, live: live::Live::new(&token), token, host, claude_settings, session_file });
     app.live.drive(&app, serde_json::json!(0), false);
     tokio::spawn(live::tail(app.clone()));
-    let url = format!("http://127.0.0.1:{port}/?token={}", app.token);
+    let url = format!("{}/?token={}", app.public.clone().unwrap_or(format!("http://127.0.0.1:{port}")), app.token);
     println!("Peel: {}\n  {url}", app.root.display());
-    if options.open {
+    if options.open && app.public.is_none() {
         open(&url);
     }
     let served = axum::serve(listener, server::router(app.clone())).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await;

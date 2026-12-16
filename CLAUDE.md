@@ -37,6 +37,17 @@ Comments say why, in plain sentences.
   (`Live::hear`). Nothing merges concurrent edits, so nothing may let two
   pages write at once. A `view` is relayed from the driver, or from the
   host while Claude drives: that is the screen Claude is told about.
+- **A fork does not break that.** In a fork (`Live::hear`, `fork` and
+  `propose`) each guest types in a copy that exists only in their page and
+  in the server's memory. It is never saved, never relayed, and
+  `/api/proposals` is the host's alone. A proposal reaches the file only
+  as the host's own edit (`replace` in `web/editor.js`). While a guest is
+  in a fork their page ignores the driver's `view` and `edit` and leaves
+  the forked file out of `reload`; `rejoin` hands it back to the disk.
+- **Served for the public (`--public`), guests have no names.** The server
+  refuses a guest's `name`, and the page does not ask. Nothing that
+  identifies a guest may be stored, and nothing a guest writes may reach
+  the disk except by the host's hand.
 - **The disk is the truth.** Files save 400 ms after an edit and reload when
   their modification time changes (`reload`). A follower's copy is brought
   up to date by the driver's relayed edits for speed and by `reload` for

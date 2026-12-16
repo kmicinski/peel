@@ -1,10 +1,9 @@
-# Peel as a web page: web/ is the whole site, served as it is. Enable it
-# under the repository's Settings › Pages › Source: GitHub Actions.
+# Peel as a web page with web/ as the whole site, for a repository whose
+# Settings › Pages › Source is "GitHub Actions". Run by hand: this
+# repository's own Pages deploys from the main branch instead (index.html
+# at the top sends visitors to web/), and under that setting this fails.
 name: pages
 on:
-  push:
-    branches: [main]
-    paths: [web/**, .github/workflows/pages.yml]
   workflow_dispatch:
 permissions:
   contents: read

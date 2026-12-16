@@ -6,7 +6,7 @@
 import { api } from "./api.js";
 import { panel, terminal, terminals, toggleDock } from "./dock.js";
 import { ask, h, menu } from "./dom.js";
-import { apply, changedLine, close, editor, flush, follow, highlight, monaco, opened, reload, show, shown, startEditor, writable } from "./editor.js";
+import { apply, changedLine, close, editor, flush, follow, highlight, monaco, opened, propose, rejoin, reload, replace, show, shown, startEditor, writable } from "./editor.js";
 import { gitInfo, renderFiles } from "./files.js";
 import { fetched, forget, sync as syncGitHub } from "./github.js";
 import { commandsFor, LANGUAGES } from "./languages.js";
@@ -79,17 +79,21 @@ function drawStatus() {
 
 // The wheel: who is driving, and what this person can do about it.
 function drawWheel() {
-  const { driver, asking, link, people } = live.session;
+  const { driver, asking, link, people, fork } = live.session;
   const button = (label, onclick, className = "") => h("button", { className, onclick }, label);
   const give = (who) => () => live.send({ drive: who });
   const host = live.host();
   $("wheel").replaceChildren(...(api.local ? [
-    h("span", { className: `driver${driver === "claude" ? " claude" : ""}` }, `🛞 ${live.driving() ? "You are" : `${live.name(driver)} is`} driving`),
+    h("span", { className: `driver${driver === "claude" ? " claude" : ""}`, title: live.proposing() ? "The class has forked: what you write here is your own, and goes to the host as your proposal. Nobody else sees it, and it is not kept." : "" },
+      live.proposing() ? "⑂ Your own copy: propose a solution" : `🛞 ${live.driving() ? "You are" : `${live.name(driver)} is`} driving`),
     host && ai() && driver !== "claude" && button("Let Claude drive", () => { claude(); give("claude")(); }, "assistant"),
     host && driver !== 0 && button("Take the wheel", give(0)),
     host && asking !== null && asking !== driver && button(`Give ${live.name(asking)} the wheel`, give(asking)),
     host && button(link ? `● Live · ${people.length - 1} watching` : "Go live", share, link ? "live" : ""),
-    !host && (live.driving() ? button("Give it back", give(0)) : button(asking === live.me ? "Asked to drive…" : "Ask to drive", () => live.send({ ask: true }))),
+    host && link && !fork && shown() && button("⑂ Fork", () => { live.send({ fork: shown() }); proposals(); }),
+    host && fork && button(`⑂ ${fork.proposals} proposed`, proposals, "live"),
+    host && fork && button("Join", () => live.send({ fork: null })),
+    !host && !live.proposing() && (live.driving() ? button("Give it back", give(0)) : button(asking === live.me ? "Asked to drive…" : "Ask to drive", () => live.send({ ask: true }))),
   ] : []).filter(Boolean));
 }
 
@@ -222,6 +226,28 @@ function usage() {
   panel("AI usage", usagePanel, drawUsage);
 }
 
+// A fork's proposals, for the host: each guest's copy of the forked file,
+// as it stands. Choosing one puts it in the file.
+let proposalsPanel = null;
+async function drawProposals() {
+  if (!proposalsPanel?.isConnected || !live.host()) return;
+  const { fork } = live.session;
+  const all = fork ? await api.proposals().catch(() => []) : [];
+  const row = ([, name, text]) => h("div", { className: "event proposal" },
+    h("span", { className: "when" }, name),
+    h("span", { className: "what", title: "Put this in the file", onclick: () => replace(fork.file, text) }, text.trim()));
+  proposalsPanel.replaceChildren(
+    h("div", { className: "summary" }, fork ? `${fork.file}, forked: ${all.length} of ${live.session.people.length - 1} have proposed` : "No fork"),
+    h("div", { className: "note" }, fork
+      ? "Everyone watching is writing a copy of their own. Choose one to put it in the file, for all to see once you Join; undo takes it back. Only you see these, and Join forgets them."
+      : "⑂ Fork frees everyone watching to write their own version of the file you are in, and lists them here."),
+    ...all.map(row));
+}
+function proposals() {
+  proposalsPanel = h("div", { className: "usage" });
+  panel("Proposals", proposalsPanel, drawProposals);
+}
+
 const quickOpen = async () => {
   const path = await ask({ placeholder: "Open a file", items: paths().filter(within) });
   if (path) show(path);
@@ -350,6 +376,7 @@ async function poll() {
   }
   drawFiles();
   drawStatus();
+  drawProposals();
 }
 
 // The file shown changed, or the tabs did.
@@ -418,11 +445,20 @@ addEventListener("keydown", (event) => {
   command();
 }, true);
 
-live.on.session = () => {
+let forked = null; // the file this guest has a copy of their own of
+live.on.session = async () => {
   terminals(live.session.terminals);
+  if (live.proposing() !== forked) {
+    forked = live.proposing();
+    if (forked) await propose(forked, live.proposal);
+    else rejoin();
+    live.proposal = null;
+    if (!forked) poll();
+  }
   writable();
   drawWheel();
   drawActions();
+  drawProposals();
 };
 live.on.view = follow;
 live.on.edit = apply;
@@ -439,7 +475,7 @@ await enter(state.files.some(([path]) => path === `${asked}/`) ? asked : "", dec
 if (linked.has("gist") || linked.has("repo")) openFrom(linked.has("gist") ? `gist:${linked.get("gist")}` : linked.get("repo"));
 
 // a guest says who they are, once
-if (!live.host() && !localStorage.getItem("peel.name")) {
+if (!live.host() && !live.session.anonymous && !localStorage.getItem("peel.name")) {
   const name = await ask({ placeholder: "Your name, as the others will see it" });
   if (name) localStorage.setItem("peel.name", name);
   if (name) live.send({ name });
