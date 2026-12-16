@@ -1,7 +1,9 @@
 // The AI usage panel: the journal (src/journal.rs), as the student and the
 // grader both see it. Nothing is recorded that is not shown here. It reads
 // as the history of the work with Claude: each conversation, what was
-// asked and about which lines, what Claude answered, ran and changed.
+// asked and about which lines, what Claude answered, ran and changed, and
+// each change it proposed as a passenger (src/review.rs): why, what was
+// asked about it, and whether it went into the file.
 
 import { api } from "./api.js";
 import { h } from "./dom.js";
@@ -35,12 +37,18 @@ export async function renderUsage(element, open, resume) {
     paste: (event) => `pasted ${count(event.lines, "line")} from outside the editor into ${event.file}`,
     show: (event) => `Claude highlighted ${place(event)}`,
     ai: (event) => `AI assistance switched ${event.on ? "on" : "off"}`,
+    propose: (event) => `Claude proposed a change at ${place(event)}`,
+    why: (event) => `because: ${event.text}`,
+    accept: (event) => [`accepted Claude's lines at ${place(event)} `, h("span", { className: "added" }, `+${event.added}`), " ", h("span", { className: "removed" }, `−${event.removed}`)],
+    reject: (event) => `rejected Claude's change at ${place(event)}`,
+    ask: (event) => [event.text, h("span", { className: "about" }, ` · asked of Claude's change at ${place(event)}`)],
+    answer: (event) => event.text,
   };
   element.replaceChildren(
     h("div", { className: "summary" }, events.length
-      ? `Claude drove ${count(drives, "time")} · ${count(of("prompt").length, "prompt")} · ${count(of("edit").length, "AI edit")} to ${count(edited.size, "file")} · ${count(of("bash").length, "AI command")} · ${count(of("paste").length, "outside paste")}`
+      ? `Claude drove ${count(drives, "time")} · ${count(of("prompt").length, "prompt")} · ${count(of("edit").length, "AI edit")} to ${count(edited.size, "file")} · ${count(of("accept").length, "proposed change")} accepted of ${of("propose").length} · ${count(of("bash").length, "AI command")} · ${count(of("paste").length, "outside paste")}`
       : "No AI use recorded in this project."),
-    h("div", { className: "note" }, `Kept in ${JOURNAL} and included in Submit, and in Sync by git. It records who held the wheel, when AI assistance was switched on or off, and for Claude Code started with the Claude button, each prompt (and the lines selected as it was asked), Claude's answer, and each command and change. Claude can change files only while it drives. Large pastes from outside the editor are recorded by size only.`),
+    h("div", { className: "note" }, `Kept in ${JOURNAL} and included in Submit, and in Sync by git. It records who held the wheel, when AI assistance was switched on or off, and for Claude Code started with the Claude button, each prompt (and the lines selected as it was asked), Claude's answer, and each command and change. Claude changes files only while it drives: otherwise each change is a proposal, recorded with its reason, what was asked about it, and whether it was accepted. Large pastes from outside the editor are recorded by size only.`),
     ...events.flatMap((event, i) => [
       // where a conversation with Claude begins, or is come back to
       event.session && event.session !== events.slice(0, i).findLast((earlier) => earlier.session)?.session

@@ -20,6 +20,8 @@
 //   answers()           [[guest, who, text, bonus]] as last fetched
 //   peek()              list the variants at the cursor, for the keyboard:
 //                       ↑ ↓ choose, Enter puts in the file, b marks, Esc closes
+//   differences(a, b)   the runs of lines in which b differs from a; code(text, language)
+//                       source as elements, coloured: review.js draws Claude's proposals with both
 
 import { api } from "./api.js";
 import { h } from "./dom.js";
@@ -47,7 +49,7 @@ export const answers = () => all;
 // meaning a's lines start..end (from 0, end not included) become `lines`.
 // What the two share at either end is set aside first, so the table is
 // only as large as what was rewritten.
-function differences(a, b) {
+export function differences(a, b) {
   const same = (i, j) => a[i].trimEnd() === b[j].trimEnd();
   let start = 0;
   while (start < a.length && start < b.length && same(start, start)) start++;
@@ -147,7 +149,7 @@ function mark() {
 // ---- The list ------------------------------------------------------------
 
 // Source as Monaco colours it, built as elements: a proposal is a stranger's text, and never markup.
-function code(text, language) {
+export function code(text, language) {
   const lines = text.split("\n");
   const tokens = monaco.editor.tokenize(text, language);
   return h("pre", {}, lines.flatMap((line, row) => [

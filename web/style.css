@@ -343,3 +343,35 @@ footer .switch.on { color: var(--blue); font-weight: 600; }
   #dock { height: 42%; }
   footer { overflow-x: auto; white-space: nowrap; }
 }
+
+/* ---- Claude's changes, reviewed in the editor (review.js) ----------------- */
+
+/* a zone never shares its space with text, so it can sit over the text layer, which would take the clicks meant for its buttons */
+.monaco-editor .view-zones { z-index: 1; }
+.review-ruler { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
+.review-bar { display: flex; flex: none; align-items: center; gap: 8px; padding: 4px 12px; font-size: 12px; background: color-mix(in srgb, var(--violet) 9%, var(--page)); border-bottom: 1px solid var(--border); }
+.review-bar b { color: var(--violet); }
+.review-bar span { color: var(--muted); }
+.review-bar button { padding: 1px 8px; font-size: 11.5px; }
+/* the lines a piece would take out; what it would bring in is under them, in a zone */
+.review-gone { background: color-mix(in srgb, var(--red) 12%, transparent); }
+.review-gone-margin { border-left: 3px solid var(--red); margin-left: 4px; }
+.review { font: 12px/1.45 var(--sans); color: var(--text); }
+/* a zone runs on under the editor's scrollbar: what is read and clicked keeps clear of it */
+.review .head { display: flex; align-items: baseline; gap: 8px; padding: 3px 24px 3px 6px; background: color-mix(in srgb, var(--violet) 8%, var(--page)); border-top: 1px solid color-mix(in srgb, var(--violet) 40%, transparent); }
+.review .who { flex: none; font-weight: 600; color: var(--violet); }
+.review .why { flex: 1; min-width: 0; color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; }
+.review .none { color: var(--muted); font-style: italic; }
+.review button { flex: none; padding: 0 8px; font-size: 11px; line-height: 17px; }
+.review button.accept { background: var(--green); border-color: var(--green); color: #fdf6e3; }
+.review .q, .review .a { padding: 2px 24px 2px 8px; margin-left: 6px; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--violet) 4%, var(--page)); }
+.review .q { color: var(--violet); border-left: 2px solid var(--violet); }
+.review .a { color: var(--strong); border-left: 2px solid var(--border); cursor: pointer; }
+.review .a.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.review pre { margin: 0; white-space: pre; overflow: hidden; background: color-mix(in srgb, var(--green) 14%, transparent); box-shadow: -3px 0 0 var(--green); }
+/* in AI usage: what was asked of a proposal reads as a prompt, and its answer as a reply */
+.usage .ask { margin-top: 8px; }
+.usage .ask .what { font: 13px var(--sans); color: var(--violet); border-left: 2px solid var(--violet); padding-left: 8px; }
+.usage .answer .what, .usage .why .what { font: 13px var(--sans); border-left: 2px solid var(--border); padding-left: 8px; max-height: 4.5em; overflow: hidden; cursor: pointer; }
+.usage .answer .what.whole, .usage .why .what.whole { max-height: none; }
+.usage .propose .what, .usage .accept .what { color: var(--violet); }

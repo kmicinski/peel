@@ -13,6 +13,7 @@ import { commandsFor, LANGUAGES } from "./languages.js";
 import { connect, live } from "./live.js";
 import { serve } from "./lsp.js";
 import { structured } from "./paredit.js";
+import { hear, startReview } from "./review.js";
 import { settings } from "./settings.js";
 import { answers, forked, startSolutions, take } from "./solutions.js";
 import { renderUsage } from "./usage.js";
@@ -192,6 +193,7 @@ const point = (event) => paths().includes(event.file) && (event.line ? highlight
 // shown, and so are the lines it highlights (`peel show`).
 async function onJournal(event) {
   drawUsage();
+  hear(event);
   if (event.kind !== "show" && (event.kind !== "edit" || live.session.driver !== "claude")) return;
   await poll();
   point(event);
@@ -526,6 +528,7 @@ live.on.over = () => location.replace(live.session.link ?? "/");
 await poll();
 setInterval(poll, 2000);
 await connect();
+if (api.local && live.host()) startReview(); // Claude's changes while it is a passenger, reviewed in the editor
 if (live.host() && state.name && !live.session.terminals.length) terminal("Terminal", "", { focus: false });
 const asked = api.local ? linked.get("project") ?? "" : "";
 await enter(state.files.some(([path]) => path === `${asked}/`) ? asked : "", decodeURIComponent(location.hash.slice(1)));
