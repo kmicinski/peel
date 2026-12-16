@@ -1,0 +1,4 @@
+{
+  "run": "python3 shapes.py",
+  "test": "python3 -m pytest -q"
+}

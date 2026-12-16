@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext x='0' y='13' font-size='13'%3E%F0%9F%8D%8A%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="stylesheet" data-name="vs/editor/editor.main" href="vendor/monaco/vs/editor/editor.main.css">
+<link rel="stylesheet" href="style.css">
+<!-- xterm before Monaco's loader: once `define` exists, a UMD script makes no global -->
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+<script src="vendor/monaco/vs/loader.js"></script>
+</head>
+<body>
+<header>
+  <span class="brand"><span class="logo">🍊</span>Peel</span>
+  <button id="project" class="project quiet host-only" title="This project. Start another, or open one from GitHub."></button>
+  <span id="actions" class="actions"></span>
+  <span class="spacer"></span>
+  <span id="wheel" class="actions"></span>
+  <span class="spacer"></span>
+  <button id="claude" class="assistant host-only ai" title="Claude Code, signed in as you, in a terminal here. It is told what you have on screen with each prompt, and can point at code. It changes files only while it drives. What it is asked and does is recorded under AI usage.">✳ Claude</button>
+  <button id="usage" class="host-only" title="Who drove, and what has been recorded of AI use in this project">AI usage</button>
+  <button id="sync" class="host-only" title="Keep this project in step with its repository or gist on GitHub">⇅ Sync</button>
+  <button id="submit" class="host-only">Submit .zip</button>
+</header>
+<main>
+  <aside id="files">
+    <div class="pane-title">Explorer<button id="new-file" class="quiet host-only" title="A new file">＋</button></div>
+    <div id="tree"></div>
+  </aside>
+  <div id="files-divider" class="divider vertical"></div>
+  <section id="work">
+    <div id="tabs"></div>
+    <div id="editor-wrap">
+      <div id="editor"></div>
+      <div id="welcome">
+        <div class="logo">🍊</div>
+        <p id="starters"></p>
+        <p><kbd>⌘P</kbd> open a file &nbsp; <kbd>⌘↵</kbd> run &nbsp; <kbd>⇧⌘↵</kbd> test &nbsp; <kbd>⌘J</kbd> terminal &nbsp; <kbd>F1</kbd> every command</p>
+      </div>
+    </div>
+    <div id="dock-divider" class="divider horizontal"></div>
+    <div id="dock">
+      <div id="dock-tabs"></div>
+      <div id="dock-body"></div>
+    </div>
+  </section>
+</main>
+<footer id="status"></footer>
+<div id="palette" hidden><input spellcheck="false" autocomplete="off"><ul></ul></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+# Peel: maintenance notes
+
+Read `README.md` first for what it does and how the parts fit. Keep both
+files true as the code changes.
+
+## The standard
+
+The code is meant to stay very small. Before adding anything, look for the
+existing mechanism that already does it:
+
+- A button that runs something is a command string given to `terminal()`
+  (`web/dock.js`). Do not add a server endpoint for it.
+- A language is an entry in `web/languages.js`. Nothing else in the editor
+  may name a language.
+- Anything the page asks of the outside goes through `api` (`web/api.js`).
+  It has two implementations with one shape: the server (`src/`), and
+  `web/browser.js` for the static edition. A new capability is added to
+  both, or guarded by `api.local` where only one can have it. Nothing
+  else may ask which edition it is in.
+- What an IDE shows about code (warnings, completion, hover, definitions,
+  rename, formatting) comes from the language's own server through
+  `web/lsp.js`, into Monaco's markers and providers. Do not draw or
+  compute any of it here.
+- Anything asked of the user goes through `ask()` (`web/dom.js`). Never use
+  `alert`, `confirm` or `prompt`.
+- Colours come from the variables in `web/style.css`; Monaco's and xterm's
+  themes read them through `css()`.
+- No build step, no framework, no bundler: `web/` is served as it is.
+
+Every file opens with a comment saying what it is and what it exports.
+Comments say why, in plain sentences.
+
+## Invariants
+
+- **One writer.** Only the driver's editor is writable (`writable()` in
+  `web/editor.js`), and the server relays `view` and `edit` only from the
+  driver (`Live::hear`). Nothing merges concurrent edits, so nothing may let
+  two pages write at once.
+- **The disk is the truth.** Files save 400 ms after an edit and reload when
+  their modification time changes (`reload`). A follower's copy is brought
+  up to date by the driver's relayed edits for speed and by `reload` for
+  correctness; `reload` leaves a file alone for 1.5 s after a relayed edit,
+  because the edit arrives before the disk has it.
+- **`guard` in `src/server.rs` is all a guest may do.** A new route is
+  host-only until it is added there. Guests never read a path with a
+  component starting with `.`; `state` filters the tree the same way.
+- **Terminals take input from the host only** (`pty::attach`), whoever is
+  driving: a guest who could type in one could run anything.
+- **Requests are authenticated by cookie and checked against Origin.** The
+  cookie name carries the port; cookies ignore ports, so two instances would
+  otherwise clash.
+- **The journal is append-only**, one JSON object per line. `live::tail`
+  sends each new line to every page, which is how the pages learn what
+  Claude did. Change a line's shape in `journal.rs` and `web/usage.js`
+  together.
+- **What `peel hook` prints, Claude reads.** It prints on purpose at the
+  start of a session (how Peel works, how to point) and with each prompt
+  (what is on screen), and nothing otherwise. It exits 0 except to refuse
+  (exit 2): an edit while Claude is not driving, and everything while the
+  project's `peel.json` says `"ai": false`.
+- **The static edition has no server, and must not grow one.** `web/` is
+  served as files. Student work stays in the browser and goes only where
+  the student sends it: GitHub with their own token, and the Rust
+  playground, which the terminal names each time. Anything new that would
+  send code or identity anywhere needs the same plain notice.
+- **Sync through the API never merges inside a file** and never loses one:
+  `merge` in `web/github.js` decides by hashes against the last sync, and a
+  clash keeps both. `node tests/github.test.mjs` checks it against a GitHub
+  kept in the test.
+- **The page is in one project at a time** (`enter` in `web/main.js`): the
+  explorer and the tabs hold that project's files only. Paths stay
+  relative to the workspace everywhere, in the page and on the wire; only
+  the explorer draws them from the project down. A file shown from outside
+  it (by the driver, Claude, or a definition) steps back out to the whole
+  workspace.
+- **Nothing machine-specific goes in the project.** Claude's settings and
+  the session file (who drives, what is on screen, what last ran) live in
+  the temp directory. `peel.json` is the project's own, and travels.
+- **xterm.js loads before Monaco's loader** (`index.html`): once `define`
+  exists, a UMD script registers as a module and makes no global.
+- `web/sexp.js` operations are pure `(text, selection) -> { text, selection }`
+  and never add an unbalanced bracket; `node tests/sexp.test.mjs` checks them.
+
+## Checking a change
+
+`cargo build`, then `cargo run -- demo` and try it in the browser: there is
+no substitute for seeing the page. For the static edition, serve `web/` with
+anything (`python3 -m http.server -d web 7353`) and open it on `localhost`. For a live-session change, open the
+join link in a second window (use `localhost` for one and `127.0.0.1` for
+the other, so their cookies stay apart).

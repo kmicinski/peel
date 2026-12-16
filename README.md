@@ -1,0 +1,257 @@
+# 🍊 Peel
+
+A small code editor for CIS 352 (Spring 2027) at Syracuse, by Kristopher
+Micinski and Claude Code. It looks like VS Code and does the things the
+course needs: Racket, Python and Rust (and whatever comes next), with their
+language servers behind Monaco's own warnings and completion; Emacs keys
+with paredit for Racket; projects that start as one empty file; GitHub
+sync, as a repository or a gist; zip submission; live sessions with one
+driver at a time; and Claude Code beside the code, switched on or off, with
+a record of how it was used.
+
+Peel has two homes, and they are the same page.
+
+**On your own computer**, everything:
+
+```
+cargo run -- demo            # the demo workspace, in your browser
+cargo install --path .       # then: peel [DIR | GIT-URL]
+```
+
+`peel DIR` serves the editor for one directory on `127.0.0.1:7352` and
+opens it. `peel https://github.com/you/repo.git` clones the repository
+here first. `peel --help` for the rest.
+
+**As a web page**, with nothing installed and no server anywhere: `web/` is
+the whole site, and any static host serves it (GitHub Pages:
+`.github/workflows/pages.yml`). Files stay in the student's browser, Python
+runs in the page, and sync goes straight from the browser to GitHub. See
+[In the browser](#in-the-browser) for what that edition can and cannot do.
+
+## How it works
+
+One Rust binary (`src/`, about 1,000 lines) serves a page of plain
+JavaScript modules (`web/`, no build step) around Monaco and xterm.js. The
+server is deliberately dumb: files, terminals, language servers, a zip, a
+journal, and who is in the session. `web/api.js` is the seam: the page
+talks to the server through it, or, with no server, to `web/browser.js`,
+which does the same work inside the page. Three ideas carry the design.
+
+**Every button is a command.** Run, Test, REPL, Claude and Sync each run a
+shell command in a terminal tab, shown as it runs. Students see the real
+commands, and the editor needs no code per button.
+
+**A language is one table entry.** `web/languages.js` holds everything the
+editor knows about a language: its files, what a new one starts as, its
+run/test/REPL commands for a lone file and for a project, its language
+server, and whether it is edited structurally. Adding a language is adding
+an object. A project can override any of it with a `peel.json` in its
+directory:
+
+```json
+{ "run": "python3 play.py twinkle --roll", "test": "python3 -m pytest -x" }
+```
+
+**One wheel.** At any moment one driver changes files: you, a guest in a
+live session, or Claude. Everyone else's editor is read-only and follows
+the driver's. With one writer there is nothing to merge, and who drove is
+the record of who wrote what.
+
+## Projects
+
+A project starts as one file: **New Racket**, **New Python** or **New Rust**
+on an empty page gives you `main.rkt`, `main.py` or `main.rs`, as near
+empty as will run, with the cursor in it. Run works at once. Add files when
+you need them, and directories after that; nothing has to be declared.
+
+The project's name in the header is a menu: **New project…**, **Open from
+GitHub…** (a public gist or repository, by address or `owner/name`), and
+your other projects. You are in one project at a time: the explorer lists
+its files and no others, the tabs are its files, and Run, Sync and Submit
+act on it. A new project is therefore a blank slate, one file in an empty
+explorer, whatever else is beside it.
+
+On your computer a project is a directory of the workspace (the address
+says which: `?project=NAME`), and the menu's **all of …** steps back out to
+see every directory at once. A directory with a `Cargo.toml`,
+`pyproject.toml`, `conftest.py` or `peel.json` is run and tested as a whole
+wherever you are. In the browser each project is a workspace of its own.
+
+## Editing
+
+Files save as you type and reload when they change on disk, so there is no
+unsaved state, and what Claude or `git pull` changes appears as it happens.
+
+**Warnings, completion, hover, go to definition, find references, rename,
+format, and the outline** are Monaco's own, fed by each language's real
+server over the Language Server Protocol: `racket-langserver`,
+`pyright-langserver`, `rust-analyzer`. Peel runs the server and carries its
+messages (`src/lsp.rs`, `web/lsp.js`); it draws nothing itself. The status
+bar shows `Racket ✓` when the server is checking the file, and says how to
+install it when it is missing:
+
+```
+raco pkg install racket-langserver
+pip install pyright
+rustup component add rust-analyzer
+```
+
+| Key | |
+|---|---|
+| `⌘P` | open a file |
+| `⌘↵` / `⇧⌘↵` | run / test the file shown |
+| `⌘J` | show or hide the terminals |
+| `F1` | every editor command |
+
+**Emacs keys** (on by default on a Mac; the switch is in the status bar):
+`C-f C-b C-n C-p C-a C-e M-f M-b`, `C-Space` to set the mark, `C-k C-w M-w
+M-d` kill into a ring, `C-y` yanks and `M-y` cycles, `C-/` undoes,
+`C-x C-s` saves.
+
+**Paredit** in Racket files: brackets and quotes stay balanced as you type,
+`C-k` kills to the end of the enclosing list, Enter and Tab indent.
+`C-M-f/b/u/d` move by expression; `Ctrl-→`/`Ctrl-←` slurp and barf; `M-s`
+splices, `M-r` raises, `M-(` wraps; `Alt-↑` grows the selection. The engine
+(`web/sexp.js`) is Puffin Studio's with Racket's tokens (`#\(`, `#|…|#`,
+`#;`, braces); `node tests/sexp.test.mjs` checks it.
+
+## Sync and submit
+
+**⇅ Sync** offers two ways.
+
+- **With git** (on your computer): commit everything, pull with rebase and
+  push, using your own git and whatever credentials it has. The first time,
+  it asks for the repository's URL (and runs `git init` if needed). It
+  works with any repository on any host.
+- **Through GitHub's API** (anywhere; the only way in the browser): the
+  project is kept in step with a repository, or with a gist when it is a
+  flat handful of files. The first time, it asks for a GitHub token and
+  where to put the project, and makes a private repository or a gist if it
+  is new. After that it goes both ways: what changed here goes up, what
+  changed there comes down, and a file changed on both sides is kept as
+  yours with GitHub's beside it as `name.from-github`. A gist cannot hold
+  directories or empty files.
+
+A project on GitHub opens in the web edition by link:
+`https://YOUR-SITE/?gist=ID` or `https://YOUR-SITE/?repo=OWNER/NAME`. That
+is how to hand out a snippet or a starter: publish it, and post the link.
+
+**Submit .zip** downloads the project you are in, without build output, and
+with the AI usage journal.
+
+## Live sessions
+
+**Go live** opens the session to others and gives you a link. Whoever
+follows it sees your editor and terminals as you work: the file you are in,
+your cursor, each edit, each command's output.
+
+- A guest can **Ask to drive**; you **Give** them the wheel and **Take** it
+  back. While they drive, their edits land in your files and you follow.
+- Only the host runs commands and types in terminals. A guest who drives
+  can edit, and nothing more.
+- Guests never see dotfiles or what is inside dot-directories (`.git`,
+  `.env`, `.solutions/`, the journal).
+
+The link is plain HTTP to your machine's address on the local network, so
+guests must be able to reach it: the same network, or a tunnel you put in
+front. macOS asks once whether `peel` may accept incoming connections;
+say yes. Go live tries its own link, and says so when a firewall is
+refusing it. The session lasts until `peel` stops.
+
+## Claude, and the record of AI use
+
+**✳ Claude** starts Claude Code in a terminal, signed in with your own
+account (its `/login`). Peel adds hooks to that session, and through them
+Claude is part of the editor:
+
+- **Claude sees what you see.** Each prompt arrives with the file you have
+  open, your cursor or selection, and the last command you ran with its
+  exit code. "Why does this fail?" needs no pasting. **Ask Claude about
+  this** in the editor's menu (`⇧⌘I`) takes you to it.
+- **Claude can point.** It is told how to send your editor, and the editor
+  of everyone watching, to a file and line (`peel show`).
+- **Claude is a passenger until you hand it the wheel.** It can read,
+  explain and run commands, but a change to a file is refused unless Claude
+  is driving. **Let Claude drive** hands it over; **Take the wheel** takes
+  it back. While Claude drives, your editor follows its edits.
+- **AI can be switched off.** The **AI** switch in the status bar writes
+  `"ai": false` to the project's `peel.json`, so it travels with the
+  project: hand out an assignment with it off. Off, the Claude buttons go,
+  and Claude Code started from Peel refuses every prompt.
+- **Everything is journaled** in `.peel/ai-usage.jsonl`: each change of
+  driver, each prompt, each file Claude changed (with line counts), each
+  command it ran, each place it pointed at, and each time AI was switched
+  on or off. Text pasted in from outside the editor is recorded by size,
+  not content, since that is the only trace AI used elsewhere leaves.
+
+**AI usage** shows the journal, and nothing is recorded that is not shown
+there. It travels with Submit and with git. It is a record, not a lock: a
+student who wants to defeat it can, by running Claude outside Peel or
+editing `peel.json`, and both leave a visible hole in the record. Its job
+is to make honest use easy to show.
+
+## In the browser
+
+Opened as a web page, Peel has no server at all. This is for students who
+have installed nothing, and for a course that may not hold their work: the
+host serves the same static files to everyone and never sees a student's
+code.
+
+| | |
+|---|---|
+| Files | In the browser's own storage (IndexedDB), per project. They stay until the browser's data for the site is cleared: **sync, or submit a zip, to keep work**. |
+| Python | Runs in the page: Pyodide (CPython as WebAssembly), fetched from its CDN once. Run, Test (pytest, installed on first use) and the REPL work. `input()` does not. |
+| Rust | One file, compiled and run by the Rust project's public playground (`play.rust-lang.org`): the code is sent there, and the terminal says so. |
+| Racket | Edited with highlighting and paredit, not run: no complete Racket runs in a page yet. Run it with Peel on your computer. |
+| Terminal | A prompt for the programs there are (`python3`, `playground`), not a shell. |
+| GitHub | Sync through the API, with a token the student makes and pastes. GitHub offers a page no sign-in without a server; the token stays in the browser and goes only to `api.github.com`. Public gists and repositories open with no account. |
+| Not there | Claude and the wheel, live sessions, language servers. |
+
+## Safety
+
+The editor can run commands, so the server is careful about who asks. It
+listens on `127.0.0.1`. Every request needs a cookie, set by the link
+printed at startup (which carries a token made fresh each run), and must
+come from the editor's own page. A live session adds a second listener on
+the network and a second kind of cookie, a guest's, which `guard` in
+`src/server.rs` holds to looking, and to editing while driving.
+
+## Layout
+
+```
+src/main.rs      the command line: open or clone a project, serve it
+src/server.rs    the HTTP API, and who may use it
+src/pty.rs       terminals, shared by the session
+src/lsp.rs       language servers, carried to the page
+src/live.rs      the session: people, the driver, the link to join
+src/journal.rs   the journal, and Claude Code's hook
+web/api.js       the seam: the server's API, or browser.js
+web/browser.js   Peel with no server: files, terminals, programs in the page
+web/programs/    what runs in a page (python.js: Pyodide)
+web/github.js    sync with a repository or a gist, through GitHub's API
+web/languages.js the language table
+web/lsp.js       language servers, as Monaco's markers and providers
+web/main.js      the page, wired up        web/editor.js  Monaco, tabs, following
+web/dock.js      terminal tabs             web/files.js   the explorer
+web/live.js      the session, in the page  web/usage.js   the AI usage panel
+web/emacs.js, paredit.js, sexp.js          Emacs keys and structured editing
+web/zip.js       a zip, written in the page
+web/vendor/      Monaco and xterm.js (web/vendor.sh fetches them)
+tests/           node tests/sexp.test.mjs, node tests/github.test.mjs
+demo/            a workspace with one small project per language
+```
+
+A debug build reads `web/` from disk, so edit and reload; a release build
+carries it inside the binary.
+
+## Not yet
+
+- Racket in the browser. One experimental build of Racket for WebAssembly
+  exists; it lacks `rackunit` and needs headers GitHub Pages cannot send.
+- Claude in the browser edition: Claude Code needs a computer to run on.
+- A relay, so live sessions work across networks, and a way to end one
+  without stopping `peel`.
+- Sign-in to GitHub without a pasted token: it needs a small server to
+  exchange the code, which the static edition is there to avoid.
+- Windows: written to work there (ConPTY, `cmd /C`), never run there. A
+  lone Rust file's Run command assumes a Unix shell.
