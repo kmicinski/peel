@@ -11,15 +11,18 @@
 //!   {"kind":"paste","file":…,"lines":n,"chars":n,"t":…}     text pasted in from outside
 //!   {"kind":"show","file":…,"line":n,"to":n,"t":…}          Claude highlighted lines (`peel show`)
 //!   {"kind":"ai","on":bool,"t":…}                           AI assistance switched on or off
+//!   "propose", "why", "accept", "reject", "ask", "answer"   a change of Claude's held for review (review.rs)
 //!
 //! The Claude lines come from Claude Code's hooks (`peel hook ROOT SESSION`,
 //! which the Claude button installs). The same hook is what ties Claude to
 //! the editor. It tells Claude what the person is looking at with each
-//! prompt, with the text they have selected, and how to highlight code. It refuses Claude's changes to files
-//! unless Claude holds the wheel, and everything while the project's
-//! peel.json says "ai": false. The file SESSION (kept by live.rs, outside
+//! prompt, with the text they have selected, and how to highlight code. Unless Claude holds the wheel it
+//! refuses Claude's changes to files, keeping each as a proposal for the
+//! person to review (review.rs); and it refuses everything while the
+//! project's peel.json says "ai": false. The file SESSION (kept by live.rs, outside
 //! the project) says who drives, what is on screen and what last ran.
 
+use crate::review;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -49,8 +52,10 @@ pub fn record(root: &Path, file: &str, mut event: Value) -> std::io::Result<()> 
 
 /// The settings that make Claude Code report to `peel hook ROOT SESSION`.
 pub fn claude_settings(root: &Path, session: &Path) -> Value {
-    let hook = json!([{ "type": "command", "command": format!("{} hook {} {}", quoted(&exe()), quoted(root), quoted(session)), "timeout": 10 }]);
-    json!({ "hooks": {
+    let hook = json!([{ "type": "command", "command": format!("{} {}", command(root, "hook"), quoted(session)), "timeout": 10 }]);
+    // what Peel itself asks Claude to run needs no asking of the person
+    let allowed: Vec<String> = ["show", "why"].iter().map(|verb| format!("Bash({}:*)", command(root, verb))).collect();
+    json!({ "permissions": { "allow": allowed }, "hooks": {
         "SessionStart": [{ "hooks": hook }],
         "UserPromptSubmit": [{ "hooks": hook }],
         "PreToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": hook }],
@@ -61,6 +66,11 @@ pub fn claude_settings(root: &Path, session: &Path) -> Value {
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| "peel".into())
+}
+
+/// `peel VERB ROOT`, as a shell runs it: what the hook is, and what Claude is told to run.
+pub fn command(root: &Path, verb: &str) -> String {
+    format!("{} {verb} {}", quoted(&exe()), quoted(root))
 }
 
 /// A path as a shell word. Forward slashes: the hook's shell (bash, also on Windows) eats backslashes.
@@ -123,6 +133,8 @@ fn context(root: &Path, session: &Value) -> String {
 /// stdin and refuses (exit 2, the reason on stderr) what the header says it
 /// refuses. What it prints, Claude reads: on purpose at the start of a
 /// session and with each prompt, and never otherwise. It never fails.
+/// A change it refuses because Claude is not driving is kept as a proposal
+/// (review.rs), and the refusal tells Claude so.
 pub fn hook(root: &Path, session: &Path) {
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
@@ -132,27 +144,40 @@ pub fn hook(root: &Path, session: &Path) {
         eprintln!("Peel: {reason}");
         std::process::exit(2)
     };
+    // this run answers a question about a piece of a proposal, and does nothing else (review.rs)
+    let asked = review::asked(root);
     let tool = &hook["tool_input"];
     let first = |keys: &[&str]| keys.iter().find_map(|key| tool[*key].as_str()).unwrap_or("");
     let lines = |text: &str| text.lines().count();
     let mut event = match (hook["hook_event_name"].as_str(), hook["tool_name"].as_str()) {
         (Some("SessionStart"), _) => {
             println!(
-                "You are running inside Peel, the editor of this course, in a terminal beside the person's code. Each prompt comes with what they have on screen. They hold the wheel: you cannot change files until they press \"Let Claude drive\" in Peel, so until then explain and suggest. What they have selected is what they are asking about. To highlight code for them, run `{} show {} FILE:LINE` or `FILE:FIRST-LAST`, with FILE relative to the project; their editor goes there and marks those lines.",
-                quoted(&exe()),
-                quoted(root)
+                "You are running inside Peel, the editor of this course, in a terminal beside the person's code. Each prompt comes with what they have on screen. What they have selected is what they are asking about. They hold the wheel: until they press \"Let Claude drive\" in Peel, a change you make with Edit or Write is not made. Peel shows it in their editor as a proposal instead, which they accept or reject piece by piece and can ask you about first. So when a change is wanted, propose it with Edit: one small Edit for each idea, each against the file as it is on disk, since nothing you propose is in the file until they accept it. After each, Peel asks you to say why (`{} ID \"…\"`): that reason is shown beside those very lines, so make it about them. To highlight code for them, run `{} FILE:LINE` or `FILE:FIRST-LAST`, with FILE relative to the project; their editor goes there and marks those lines.",
+                command(root, "why"),
+                command(root, "show")
             );
             return;
         }
         (Some("PreToolUse" | "UserPromptSubmit"), _) if ai_off(root) => refuse("AI assistance is switched off for this project (the AI switch in Peel's status bar; \"ai\" in peel.json)."),
         (Some("PreToolUse"), _) => {
+            if asked.is_some() {
+                refuse("this is a side question about a change you proposed: answer it in words, and change nothing.");
+            }
             if session["driver"].as_str().is_some_and(|driver| driver != CLAUDE) {
-                refuse("Claude is not driving, so it cannot change files. Explain or suggest instead; to make the change yourself, ask the person to press \"Let Claude drive\" in Peel, then try again.");
+                let kept = review::propose(root, &hook);
+                refuse(kept.as_deref().unwrap_or("Claude is not driving, so it cannot change that. Explain or suggest instead; to make the change yourself, ask the person to press \"Let Claude drive\" in Peel, then try again."));
             }
             return;
         }
         (Some("UserPromptSubmit"), _) => {
+            if let Some((ask, said)) = &asked {
+                println!("{}", review::excursion(ask, said));
+                return; // the question is in the journal already, as the page wrote it
+            }
             println!("{}", context(root, &session));
+            if let Some(news) = review::news(root, &hook["session_id"]) {
+                println!("{news}");
+            }
             let [line, column, to, end] = selection(&session);
             let mut event = json!({ "kind": "prompt", "text": hook["prompt"] });
             if session["view"]["file"].is_string() && (line, column) != (to, end) {
@@ -162,10 +187,22 @@ pub fn hook(root: &Path, session: &Path) {
             }
             event
         }
-        (Some("Stop"), _) => match hook["last_assistant_message"].as_str() {
-            Some(text) if !text.trim().is_empty() => json!({ "kind": "reply", "text": text }),
-            _ => return,
-        },
+        (Some("Stop"), _) => {
+            // a proposal is read with its reason beside it: Claude does not stop without giving one (but is asked once, not for ever)
+            let unexplained = review::unexplained(root, &hook["session_id"]);
+            if !unexplained.is_empty() && hook["stop_hook_active"] != true {
+                refuse(&format!("the person is reading proposal {} with no reason beside it. For each, say why those lines in particular, in a sentence or two: run `{} ID \"…\"`.", unexplained.join(" and "), command(root, "why")));
+            }
+            match (hook["last_assistant_message"].as_str().filter(|text| !text.trim().is_empty()), &asked) {
+                // an answer belongs to its piece, not to a conversation of its own
+                (Some(text), Some((ask, _))) => {
+                    let _ = append(root, json!({ "kind": "answer", "id": ask["id"], "piece": ask["piece"], "text": text }));
+                    return;
+                }
+                (Some(text), None) => json!({ "kind": "reply", "text": text }),
+                _ => return,
+            }
+        }
         (Some("PostToolUse"), Some("Bash")) => json!({ "kind": "bash", "command": tool["command"] }),
         (Some("PostToolUse"), Some(name)) => {
             let file = Path::new(first(&["file_path", "notebook_path"]));

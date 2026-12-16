@@ -3,12 +3,15 @@
 //! link to open.
 //! `peel hook ROOT DRIVER` is the Claude Code hook that journals AI
 //! usage and keeps Claude from changing files unless it is driving.
+//! `peel show ROOT PLACE` and `peel why ROOT ID TEXT` are Claude's to run:
+//! they highlight lines, and give its reason for a change it proposed.
 
 mod attendance;
 mod journal;
 mod live;
 mod lsp;
 mod pty;
+mod review;
 mod server;
 
 use std::path::{Path, PathBuf};
@@ -117,6 +120,7 @@ fn main() -> ExitCode {
     let outcome = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["hook", root, session] => return { journal::hook(Path::new(root), Path::new(session)); ExitCode::SUCCESS },
         ["show", root, place] => journal::show(Path::new(root), place).map(|()| println!("Peel is showing {place}.")).map_err(|error| error.to_string()),
+        ["why", root, id, ref text @ ..] => review::why(Path::new(root), id, &text.join(" ")).map(|()| println!("Peel shows that beside proposal {id}, for the person to accept, reject or ask about.")),
         ["-h" | "--help", ..] => return { println!("{USAGE}"); ExitCode::SUCCESS },
         _ => options(&args).and_then(serve),
     };
