@@ -33,9 +33,10 @@ Comments say why, in plain sentences.
 ## Invariants
 
 - **One writer.** Only the driver's editor is writable (`writable()` in
-  `web/editor.js`), and the server relays `view` and `edit` only from the
-  driver (`Live::hear`). Nothing merges concurrent edits, so nothing may let
-  two pages write at once.
+  `web/editor.js`), and the server relays an `edit` only from the driver
+  (`Live::hear`). Nothing merges concurrent edits, so nothing may let two
+  pages write at once. A `view` is relayed from the driver, or from the
+  host while Claude drives: that is the screen Claude is told about.
 - **The disk is the truth.** Files save 400 ms after an edit and reload when
   their modification time changes (`reload`). A follower's copy is brought
   up to date by the driver's relayed edits for speed and by `reload` for
@@ -54,7 +55,7 @@ Comments say why, in plain sentences.
   Claude did. Change a line's shape in `journal.rs` and `web/usage.js`
   together.
 - **What `peel hook` prints, Claude reads.** It prints on purpose at the
-  start of a session (how Peel works, how to point) and with each prompt
+  start of a session (how Peel works, how to highlight) and with each prompt
   (what is on screen), and nothing otherwise. It exits 0 except to refuse
   (exit 2): an edit while Claude is not driving, and everything while the
   project's `peel.json` says `"ai": false`.
@@ -76,6 +77,15 @@ Comments say why, in plain sentences.
 - **Nothing machine-specific goes in the project.** Claude's settings and
   the session file (who drives, what is on screen, what last ran) live in
   the temp directory. `peel.json` is the project's own, and travels.
+- **The static edition's page is cross-origin isolated**, by the service
+  worker `web/isolate.js`, because Racket's threads share memory. Under it
+  the page may fetch from another site only where that site allows it
+  (CORS), so a new outside address must be tried under isolation. The
+  worker must stay able to do nothing else.
+- **A language built to run in a page lives in `web/vendor/`** and is left
+  out of the binary (`exclude` in `src/server.rs`), where the real one
+  runs. `web/vendor/racket` is rebuilt only by `tools/racket-wasm.sh`,
+  which pins every source it fetches.
 - **xterm.js loads before Monaco's loader** (`index.html`): once `define`
   exists, a UMD script registers as a module and makes no global.
 - `web/sexp.js` operations are pure `(text, selection) -> { text, selection }`

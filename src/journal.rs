@@ -3,17 +3,19 @@
 //! rewritten.
 //!
 //!   {"kind":"drive","who":…,"t":…}                          the wheel changed hands (live.rs)
-//!   {"kind":"prompt","text":…,"session":…,"t":…}            a prompt to Claude Code
+//!   {"kind":"prompt","text":…,"session":…,"t":…}            a prompt to Claude Code; with
+//!                                    "file","line","to" when lines were selected as it was asked
+//!   {"kind":"reply","text":…,…}                             what Claude answered, when it stopped
 //!   {"kind":"edit","tool":…,"file":…,"added":n,"removed":n,…}  a file Claude changed
 //!   {"kind":"bash","command":…,…}                           a command Claude ran
 //!   {"kind":"paste","file":…,"lines":n,"chars":n,"t":…}     text pasted in from outside
-//!   {"kind":"show","file":…,"line":n,"t":…}                 Claude pointed at a place (`peel show`)
+//!   {"kind":"show","file":…,"line":n,"to":n,"t":…}          Claude highlighted lines (`peel show`)
 //!   {"kind":"ai","on":bool,"t":…}                           AI assistance switched on or off
 //!
 //! The Claude lines come from Claude Code's hooks (`peel hook ROOT SESSION`,
 //! which the Claude button installs). The same hook is what ties Claude to
 //! the editor. It tells Claude what the person is looking at with each
-//! prompt, and how to point at code. It refuses Claude's changes to files
+//! prompt, with the text they have selected, and how to highlight code. It refuses Claude's changes to files
 //! unless Claude holds the wheel, and everything while the project's
 //! peel.json says "ai": false. The file SESSION (kept by live.rs, outside
 //! the project) says who drives, what is on screen and what last ran.
@@ -43,6 +45,7 @@ pub fn claude_settings(root: &Path, session: &Path) -> Value {
         "UserPromptSubmit": [{ "hooks": hook }],
         "PreToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": hook }],
         "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit|Bash", "hooks": hook }],
+        "Stop": [{ "hooks": hook }],
     } })
 }
 
@@ -61,13 +64,44 @@ fn ai_off(root: &Path) -> bool {
     config.is_some_and(|config| config["ai"] == false)
 }
 
-/// What Claude is told with each prompt: what the person has on screen, and what last ran.
-fn context(session: &Value) -> String {
+/// More selected than this is named by its lines only: Claude can read the file.
+const SELECTED: usize = 4000;
+
+/// The selection on screen, as Monaco's four numbers: line, column, line,
+/// column, from 1. One that ends before a line's first character ends with
+/// the line above.
+fn selection(session: &Value) -> [usize; 4] {
+    let [line, column, to, end] = [0, 1, 2, 3].map(|i| session["view"]["selection"][i].as_u64().unwrap_or(1).max(1) as usize);
+    if end == 1 && to > line { [line, column, to - 1, usize::MAX] } else { [line, column, to, end] }
+}
+
+/// What `text` has between those four.
+fn selected(text: &str, [line, column, to, end]: [usize; 4]) -> String {
+    let lines: Vec<&str> = text.lines().skip(line - 1).take(to + 1 - line).collect();
+    let part = |(i, text): (usize, &&str)| {
+        let from = if i == 0 { column - 1 } else { 0 };
+        let until = if i + 1 == lines.len() { end - 1 } else { usize::MAX };
+        text.chars().skip(from).take(until.saturating_sub(from)).collect::<String>()
+    };
+    lines.iter().enumerate().map(part).collect::<Vec<_>>().join("\n")
+}
+
+/// What Claude is told with each prompt: what the person has on screen, with what they selected, and what last ran.
+fn context(root: &Path, session: &Value) -> String {
     let mut lines = Vec::new();
     if let Some(file) = session["view"]["file"].as_str() {
-        let line = |i: usize| session["view"]["selection"][i].as_u64().unwrap_or(1);
-        let place = if (line(0), line(1)) == (line(2), line(3)) { format!("the cursor on line {}", line(0)) } else { format!("lines {}-{} selected", line(0), line(2)) };
-        lines.push(format!("Peel: the person has {file} open, with {place}."));
+        let [line, column, to, end] = selection(session);
+        let text = std::fs::read_to_string(root.join(file)).map(|text| selected(&text, [line, column, to, end])).unwrap_or_default();
+        let place = match (line == to, column == end) {
+            (true, true) => format!("the cursor on line {line}"),
+            (true, false) => format!("this selected on line {line}"),
+            (false, _) => format!("lines {line}-{to} selected"),
+        };
+        lines.push(if text.is_empty() || text.len() > SELECTED {
+            format!("Peel: the person has {file} open, with {place}.")
+        } else {
+            format!("Peel: the person has {file} open, with {place}:\n```\n{text}\n```")
+        });
     }
     if let Some(command) = session["ran"]["command"].as_str() {
         lines.push(format!("Peel: the last thing they ran was `{command}`, which exited {}.", session["ran"]["code"]));
@@ -94,7 +128,7 @@ pub fn hook(root: &Path, session: &Path) {
     let mut event = match (hook["hook_event_name"].as_str(), hook["tool_name"].as_str()) {
         (Some("SessionStart"), _) => {
             println!(
-                "You are running inside Peel, the editor of this course, in a terminal beside the person's code. Each prompt comes with what they have on screen. They hold the wheel: you cannot change files until they press \"Let Claude drive\" in Peel, so until then explain and suggest. To show them a place in the code, run `{} show {} FILE:LINE` with FILE relative to the project; their editor goes there.",
+                "You are running inside Peel, the editor of this course, in a terminal beside the person's code. Each prompt comes with what they have on screen. They hold the wheel: you cannot change files until they press \"Let Claude drive\" in Peel, so until then explain and suggest. What they have selected is what they are asking about. To highlight code for them, run `{} show {} FILE:LINE` or `FILE:FIRST-LAST`, with FILE relative to the project; their editor goes there and marks those lines.",
                 quoted(&exe()),
                 quoted(root)
             );
@@ -108,9 +142,20 @@ pub fn hook(root: &Path, session: &Path) {
             return;
         }
         (Some("UserPromptSubmit"), _) => {
-            println!("{}", context(&session));
-            json!({ "kind": "prompt", "text": hook["prompt"] })
+            println!("{}", context(root, &session));
+            let [line, column, to, end] = selection(&session);
+            let mut event = json!({ "kind": "prompt", "text": hook["prompt"] });
+            if session["view"]["file"].is_string() && (line, column) != (to, end) {
+                event["file"] = session["view"]["file"].clone();
+                event["line"] = json!(line);
+                event["to"] = json!(to);
+            }
+            event
         }
+        (Some("Stop"), _) => match hook["last_assistant_message"].as_str() {
+            Some(text) if !text.trim().is_empty() => json!({ "kind": "reply", "text": text }),
+            _ => return,
+        },
         (Some("PostToolUse"), Some("Bash")) => json!({ "kind": "bash", "command": tool["command"] }),
         (Some("PostToolUse"), Some(name)) => {
             let file = Path::new(first(&["file_path", "notebook_path"]));
@@ -128,9 +173,14 @@ pub fn hook(root: &Path, session: &Path) {
     let _ = append(root, event);
 }
 
-/// `peel show ROOT FILE[:LINE]`: point every page of the session at a place.
-/// A journal line does it: live.rs sends each new line to the pages.
+/// `peel show ROOT FILE[:LINE[-LINE]]`: highlight those lines in every page
+/// of the session. A journal line does it: live.rs sends each new line to
+/// the pages.
 pub fn show(root: &Path, place: &str) -> std::io::Result<()> {
-    let (file, line) = place.rsplit_once(':').and_then(|(file, line)| Some((file, line.parse::<u64>().ok()?))).unwrap_or((place, 1));
-    append(root, json!({ "kind": "show", "file": file.replace('\\', "/"), "line": line }))
+    let lines = |text: &str| {
+        let (line, to) = text.split_once('-').unwrap_or((text, text));
+        Some((line.parse::<u64>().ok()?, to.parse::<u64>().ok()?))
+    };
+    let (file, (line, to)) = place.rsplit_once(':').and_then(|(file, text)| Some((file, lines(text)?))).unwrap_or((place, (1, 1)));
+    append(root, json!({ "kind": "show", "file": file.replace('\\', "/"), "line": line, "to": to.max(line) }))
 }

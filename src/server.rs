@@ -56,8 +56,12 @@ pub fn failed(error: impl std::fmt::Display) -> Failure {
     (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
 }
 
+// The page, in the binary. Not the languages built to run in a page
+// (Racket's is 87 MB): here the real ones run, in a terminal.
 #[derive(rust_embed::RustEmbed)]
 #[folder = "web/"]
+#[exclude = "vendor/racket/*"]
+#[exclude = "vendor/puffin/*"]
 struct Web;
 
 pub fn router(app: Arc<App>) -> Router {

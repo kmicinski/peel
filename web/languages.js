@@ -117,6 +117,21 @@ export const LANGUAGES = [
     serverInstall: "rustup component add rust-analyzer",
     install: "https://rustup.rs",
   },
+  {
+    // Puffin runs whole in a page: its compiler and VM are in web/vendor/puffin
+    id: "puffin",
+    name: "Puffin",
+    extensions: ["puf"],
+    starter: "",
+    run: 'puffin -i "{file}"',
+    repl: "puffin",
+    browser: { repl: 'puffin --with "{file}"' },
+    server: "puffin-lsp",
+    serverInstall: "export PATH=\"$PATH:/path/to/puffin-lang/bin\"",
+    sexp: true,
+    grammar: RACKET,
+    configuration: LISP,
+  },
 ];
 
 export const languageOf = (path) => LANGUAGES.find((language) => language.extensions.includes(path.split(".").pop())) ?? null;

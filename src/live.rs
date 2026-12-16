@@ -105,6 +105,13 @@ impl Live {
         self.inner.lock().unwrap().driver == json!(me.0)
     }
 
+    /// Whether `me` is the one the others watch: the driver, or the host
+    /// while Claude drives, whose screen is what Claude is told about.
+    fn leads(&self, me: Me) -> bool {
+        let driver = &self.inner.lock().unwrap().driver;
+        *driver == json!(me.0) || (me.0 == 0 && *driver == "claude")
+    }
+
     pub fn terminals<T>(&self, change: impl FnOnce(&mut Vec<Arc<pty::Terminal>>) -> T) -> T {
         change(&mut self.inner.lock().unwrap().terminals)
     }
@@ -163,11 +170,15 @@ impl Live {
             if host || (self.drives(me) && said["drive"] == 0) {
                 self.drive(app, said["drive"].take(), true);
             }
-        } else if self.drives(me) && (!said["view"].is_null() || !said["edit"].is_null()) {
-            if !said["view"].is_null() {
-                self.inner.lock().unwrap().view = said["view"].clone();
-                self.note(app, "view", said["view"].clone());
+        } else if !said["edit"].is_null() {
+            // one writer: an edit goes on only from the driver
+            if self.drives(me) {
+                said["from"] = json!(me.0);
+                let _ = self.events.send(said.to_string());
             }
+        } else if !said["view"].is_null() && self.leads(me) {
+            self.inner.lock().unwrap().view = said["view"].clone();
+            self.note(app, "view", said["view"].clone());
             said["from"] = json!(me.0);
             let _ = self.events.send(said.to_string());
         }

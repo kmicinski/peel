@@ -2,7 +2,7 @@
 
 A small code editor for CIS 352 (Spring 2027) at Syracuse, by Kristopher
 Micinski and Claude Code. It looks like VS Code and does the things the
-course needs: Racket, Python and Rust (and whatever comes next), with their
+course needs: Racket, Python, Rust and Puffin (and whatever comes next), with their
 language servers behind Monaco's own warnings and completion; Emacs keys
 with paredit for Racket; projects that start as one empty file; GitHub
 sync, as a repository or a gist; zip submission; live sessions with one
@@ -59,8 +59,9 @@ the record of who wrote what.
 
 ## Projects
 
-A project starts as one file: **New Racket**, **New Python** or **New Rust**
-on an empty page gives you `main.rkt`, `main.py` or `main.rs`, as near
+A project starts as one file: **New Racket**, **New Python**, **New Rust**
+or **New Puffin** on an empty page gives you `main.rkt`, `main.py`,
+`main.rs` or `main.puf`, as near
 empty as will run, with the cursor in it. Run works at once. Add files when
 you need them, and directories after that; nothing has to be declared.
 
@@ -85,7 +86,8 @@ unsaved state, and what Claude or `git pull` changes appears as it happens.
 **Warnings, completion, hover, go to definition, find references, rename,
 format, and the outline** are Monaco's own, fed by each language's real
 server over the Language Server Protocol: `racket-langserver`,
-`pyright-langserver`, `rust-analyzer`. Peel runs the server and carries its
+`pyright-langserver`, `rust-analyzer`, and Puffin's `puffin-lsp` (with
+`puffin`, from the `bin` of a puffin-lang checkout, on your PATH). Peel runs the server and carries its
 messages (`src/lsp.rs`, `web/lsp.js`); it draws nothing itself. The status
 bar shows `Racket ✓` when the server is checking the file, and says how to
 install it when it is missing:
@@ -165,11 +167,13 @@ account (its `/login`). Peel adds hooks to that session, and through them
 Claude is part of the editor:
 
 - **Claude sees what you see.** Each prompt arrives with the file you have
-  open, your cursor or selection, and the last command you ran with its
-  exit code. "Why does this fail?" needs no pasting. **Ask Claude about
-  this** in the editor's menu (`⇧⌘I`) takes you to it.
-- **Claude can point.** It is told how to send your editor, and the editor
-  of everyone watching, to a file and line (`peel show`).
+  open, the text you have selected, and the last command you ran with its
+  exit code. Select an expression and ask "what does this do?": it needs
+  no pasting. **Ask Claude about this** in the editor's menu (`⇧⌘I`) takes
+  you to it. Your selection reaches Claude while it drives, too.
+- **Claude can highlight.** It is told how to send your editor, and the
+  editor of everyone watching, to a file with a range of lines marked
+  (`peel show FILE:FIRST-LAST`). The mark goes when you move.
 - **Claude is a passenger until you hand it the wheel.** It can read,
   explain and run commands, but a change to a file is refused unless Claude
   is driving. **Let Claude drive** hands it over; **Take the wheel** takes
@@ -179,13 +183,18 @@ Claude is part of the editor:
   project: hand out an assignment with it off. Off, the Claude buttons go,
   and Claude Code started from Peel refuses every prompt.
 - **Everything is journaled** in `.peel/ai-usage.jsonl`: each change of
-  driver, each prompt, each file Claude changed (with line counts), each
-  command it ran, each place it pointed at, and each time AI was switched
-  on or off. Text pasted in from outside the editor is recorded by size,
+  driver, each prompt (and the lines selected as it was asked), Claude's
+  answer, each file it changed (with line counts), each command it ran,
+  the lines it highlighted, and each time AI was switched on or off. Text pasted in from outside the editor is recorded by size,
   not content, since that is the only trace AI used elsewhere leaves.
 
 **AI usage** shows the journal, and nothing is recorded that is not shown
-there. It travels with Submit and with git. It is a record, not a lock: a
+there. It is also the history of the work with Claude, and takes no room
+until it is opened: each conversation is headed, with what was asked,
+what Claude answered (click a long answer for all of it), and what it ran
+and changed. A line that names lines of code goes to them, marked.
+**Resume** takes a conversation up again in the Claude terminal (`claude
+--resume`), on the computer that had it. It travels with Submit and with git. It is a record, not a lock: a
 student who wants to defeat it can, by running Claude outside Peel or
 editing `peel.json`, and both leave a visible hole in the record. Its job
 is to make honest use easy to show.
@@ -202,8 +211,10 @@ code.
 | Files | In the browser's own storage (IndexedDB), per project. They stay until the browser's data for the site is cleared: **sync, or submit a zip, to keep work**. |
 | Python | Runs in the page: Pyodide (CPython as WebAssembly), fetched from its CDN once. Run, Test (pytest, installed on first use) and the REPL work. `input()` does not. |
 | Rust | One file, compiled and run by the Rust project's public playground (`play.rust-lang.org`): the code is sent there, and the terminal says so. |
-| Racket | Edited with highlighting and paredit, not run: no complete Racket runs in a page yet. Run it with Peel on your computer. |
-| Terminal | A prompt for the programs there are (`python3`, `playground`), not a shell. |
+| Puffin | Runs in the page, whole: Puffin's own compiler, compiled to bytecode, on a WebAssembly build of its VM (`web/vendor/puffin`, under 3 MB, served with Peel). Run and the REPL work, with the file's definitions loaded. `(read)` reads nothing. |
+| Racket | Runs in the page: Racket CS itself (9.2), built for WebAssembly with `rackunit` and `raco test` (`web/vendor/racket`, served with Peel). Run, Test and the REPL work, with `read-line` from the terminal and files that require each other. It is 87 MB, fetched the first time something is run (about 30 MB where the host compresses) and kept by the browser; after that a run starts in about a second, a test in five. No language server, no packages beyond those, no `racket/gui` or `racket/draw`. |
+| Terminal | A prompt for the programs there are (`python3`, `racket`, `raco`, `puffin`, `playground`), not a shell. |
+| First visit | The page loads twice, once to install a service worker (`web/isolate.js`). Racket shares memory between its threads, which a browser allows only to a page served with two headers that a host of plain files cannot send; the worker adds them. It touches nothing but this site's own responses. |
 | GitHub | Sync through the API, with a token the student makes and pastes. GitHub offers a page no sign-in without a server; the token stays in the browser and goes only to `api.github.com`. Public gists and repositories open with no account. |
 | Not there | Claude and the wheel, live sessions, language servers. |
 
@@ -227,7 +238,8 @@ src/live.rs      the session: people, the driver, the link to join
 src/journal.rs   the journal, and Claude Code's hook
 web/api.js       the seam: the server's API, or browser.js
 web/browser.js   Peel with no server: files, terminals, programs in the page
-web/programs/    what runs in a page (python.js: Pyodide)
+web/programs/    what runs in a page: python.js (Pyodide), racket.js, puffin.js
+web/isolate.js   the service worker that lets Racket share memory in a page
 web/github.js    sync with a repository or a gist, through GitHub's API
 web/languages.js the language table
 web/lsp.js       language servers, as Monaco's markers and providers
@@ -236,7 +248,10 @@ web/dock.js      terminal tabs             web/files.js   the explorer
 web/live.js      the session, in the page  web/usage.js   the AI usage panel
 web/emacs.js, paredit.js, sexp.js          Emacs keys and structured editing
 web/zip.js       a zip, written in the page
-web/vendor/      Monaco and xterm.js (web/vendor.sh fetches them)
+web/vendor/      Monaco and xterm.js (web/vendor.sh fetches them), Puffin's
+                 browser engine (from a puffin-lang checkout), and Racket
+                 for WebAssembly (from tools/racket-wasm.sh)
+tools/           racket-wasm.sh: builds the Racket in web/vendor/racket from source
 tests/           node tests/sexp.test.mjs, node tests/github.test.mjs
 demo/            a workspace with one small project per language
 ```
@@ -246,8 +261,9 @@ carries it inside the binary.
 
 ## Not yet
 
-- Racket in the browser. One experimental build of Racket for WebAssembly
-  exists; it lacks `rackunit` and needs headers GitHub Pages cannot send.
+- The browser edition on a real host. It has only been run from
+  `localhost`: on GitHub Pages the service worker, and files of 61 MB and
+  27 MB, are untried.
 - Claude in the browser edition: Claude Code needs a computer to run on.
 - A relay, so live sessions work across networks, and a way to end one
   without stopping `peel`.

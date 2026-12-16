@@ -193,12 +193,19 @@ main { flex: 1; min-height: 0; display: flex; }
 .usage .summary { color: var(--strong); font-weight: 600; margin-bottom: 4px; }
 .usage .note { color: var(--muted); margin-bottom: 10px; max-width: 70ch; }
 .usage .event { display: flex; gap: 10px; padding: 2px 0; align-items: baseline; }
-.usage .when { flex: none; width: 96px; font: 11px var(--mono); color: var(--muted); }
+.usage .when { flex: none; width: 110px; white-space: nowrap; font: 11px var(--mono); color: var(--muted); }
 .usage .what { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .usage .prompt { margin-top: 8px; }
 .usage .prompt .what { font: 13px var(--sans); color: var(--violet); border-left: 2px solid var(--violet); padding-left: 8px; }
-.usage .edit .what { cursor: pointer; }
-.usage .edit .what:hover { text-decoration: underline; }
+.usage .place .what { cursor: pointer; }
+.usage .place .what:hover { text-decoration: underline; }
+.usage .about { color: var(--muted); }
+.usage .reply .what { font: 13px var(--sans); border-left: 2px solid var(--border); padding-left: 8px; max-height: 4.5em; overflow: hidden; cursor: pointer; }
+.usage .reply .what.whole { max-height: none; }
+.usage .session { margin-top: 14px; }
+.usage .session .what { font: 600 12px var(--sans); color: var(--violet); }
+/* lines pointed out in the editor (highlight in editor.js) */
+.pointed { background: color-mix(in srgb, var(--yellow) 28%, transparent); }
 .usage .paste .what { color: var(--orange); }
 .usage .drive { margin-top: 8px; }
 .usage .drive .what { font: 600 12px var(--sans); color: var(--strong); }

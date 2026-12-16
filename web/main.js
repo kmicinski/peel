@@ -6,7 +6,7 @@
 import { api } from "./api.js";
 import { panel, terminal, terminals, toggleDock } from "./dock.js";
 import { ask, h, menu } from "./dom.js";
-import { apply, changedLine, close, editor, flush, follow, monaco, opened, reload, show, shown, startEditor, writable } from "./editor.js";
+import { apply, changedLine, close, editor, flush, follow, highlight, monaco, opened, reload, show, shown, startEditor, writable } from "./editor.js";
 import { gitInfo, renderFiles } from "./files.js";
 import { fetched, forget, sync as syncGitHub } from "./github.js";
 import { commandsFor, LANGUAGES } from "./languages.js";
@@ -114,7 +114,9 @@ async function run(label, kind) {
 
 // Claude Code in a terminal, with the hooks that journal it, tell it what
 // is on screen, and keep it from changing files unless it drives (src/journal.rs).
-const claude = () => ai() && terminal("Claude", `claude --settings "${state.claudeSettings}"`, { keep: true, hint: "https://claude.com/claude-code" });
+// With `session`, an earlier conversation of this project is taken up again.
+const claude = (session) => ai() && terminal("Claude", `claude${typeof session === "string" ? ` --resume ${session}` : ""} --settings "${state.claudeSettings}"`,
+  { keep: typeof session !== "string", hint: "https://claude.com/claude-code" });
 
 // AI assistance on or off, for everyone who has the project: it is a line of the top peel.json.
 async function switchAI(on) {
@@ -135,13 +137,16 @@ async function share() {
   ask({ value: link, note: warning ?? "Copied. Anyone who can reach this address watches with this link, and can ask to drive." });
 }
 
+// Go to what a journal line is about: its lines marked, when it names them.
+const point = (event) => paths().includes(event.file) && (event.line ? highlight(event.file, event.line, event.to) : show(event.file, changedLine(event.file)));
+
 // What Claude Code did, as it is journaled. A change while it drives is
-// shown, and so is a place it points at (`peel show`).
+// shown, and so are the lines it highlights (`peel show`).
 async function onJournal(event) {
-  usagePanel?.isConnected && renderUsage(usagePanel, show);
+  drawUsage();
   if (event.kind !== "show" && (event.kind !== "edit" || live.session.driver !== "claude")) return;
   await poll();
-  if (paths().includes(event.file)) show(event.file, event.line ?? changedLine(event.file));
+  point(event);
 }
 
 // Commit everything, then pull and push: to the repository asked for, the
@@ -211,9 +216,10 @@ async function submit() {
 }
 
 let usagePanel = null;
+const drawUsage = () => usagePanel?.isConnected && renderUsage(usagePanel, point, ai() && live.host() && claude);
 function usage() {
   usagePanel = h("div", { className: "usage" });
-  panel("AI usage", usagePanel, () => renderUsage(usagePanel, show));
+  panel("AI usage", usagePanel, drawUsage);
 }
 
 const quickOpen = async () => {

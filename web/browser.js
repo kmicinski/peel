@@ -13,10 +13,23 @@
 // line() is the next line typed; work is the project's files; a program
 // sets stop to what ends it early.
 
+import { raco, racket } from "./programs/racket.js";
 import { zip } from "./zip.js";
 
 const JOURNAL = ".peel/ai-usage.jsonl";
 const encoder = new TextEncoder();
+
+// Racket needs the page isolated (isolate.js). The worker that does it
+// takes hold on the page's next load, so the first visit loads twice.
+if (crossOriginIsolated) sessionStorage.removeItem("peel.isolating");
+else if (navigator.serviceWorker && !sessionStorage.getItem("peel.isolating")) {
+  sessionStorage.setItem("peel.isolating", "1"); // tried once: a browser that will not isolate must not reload for ever
+  const taken = await navigator.serviceWorker.register(new URL("isolate.js", import.meta.url)).then(() => navigator.serviceWorker.ready, () => null);
+  if (taken) {
+    location.reload();
+    await new Promise(() => {}); // nothing more of this load
+  }
+}
 
 // ---- Files --------------------------------------------------------------
 
@@ -124,7 +137,10 @@ async function playground(argv, io) {
   return success ? 0 : 1;
 }
 
-const PROGRAMS = { python3: worker("programs/python.js"), python: worker("programs/python.js"), playground };
+const PROGRAMS = {
+  python3: worker("programs/python.js"), python: worker("programs/python.js"), puffin: worker("programs/puffin.js"),
+  racket, raco, playground,
+};
 
 function stop(name) {
   terminals.get(name)?.kill();

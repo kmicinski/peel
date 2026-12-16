@@ -21,18 +21,22 @@ Three small projects, one per language. Open a file and press **Run ▸**
    it. The status bar says `Racket ✓` while its server is checking, and how
    to install one that is missing.
 3. **Claude, beside the code.** **✳ Claude** starts Claude Code. Select
-   some lines and ask "what does this do?": it already knows which lines.
-   Ask it to show you where something is defined, and your editor goes
-   there. Ask it to change a file and it is refused until you press **Let
-   Claude drive**.
-4. **AI off.** The **AI** switch in the status bar turns all of that off
+   an expression and ask "what does this do?": it is given what you
+   selected. Ask it to show you where something is defined, and your
+   editor goes there with the lines marked. Ask it to change a file and it
+   is refused until you press **Let Claude drive**.
+4. **The history.** **AI usage** is the record of all of that, opened when
+   you want it: each conversation with what was asked, about which lines,
+   and what Claude answered and changed. Click a line that names code to
+   see it marked; **Resume** takes a conversation up again.
+5. **AI off.** The **AI** switch in the status bar turns all of that off
    for the project, and says so in `peel.json` and under **AI usage**.
-5. **Live.** **Go live** gives a link. Open it in another window (use
+6. **Live.** **Go live** gives a link. Open it in another window (use
    `localhost` in place of the address if the firewall objects) to watch,
    and to ask to drive.
-6. **GitHub.** **⇅ Sync** keeps the project with a repository, by git or
+7. **GitHub.** **⇅ Sync** keeps the project with a repository, by git or
    through GitHub's API, or publishes a flat one as a gist.
-7. **Submit .zip** downloads the project you are in, with the record of AI
+8. **Submit .zip** downloads the project you are in, with the record of AI
    use, ready to turn in.
 
 The same page with no server is the browser edition: serve `../web` with

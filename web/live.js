@@ -5,6 +5,7 @@
 //   live.me              who this page is: 0 is the host
 //   live.session         { people: [[id, name]], driver, asking, link, terminals }
 //   live.host()  live.driving()  live.name(id)
+//   live.leading()       this page is the one the others watch: the driver's, or the host's while Claude drives
 //   live.send(message)   say something to the server
 //   live.on.session(), .view(view), .edit(edit), .journal(event)   set by main.js
 
@@ -18,6 +19,7 @@ export const live = {
   on: { session() {}, view() {}, edit() {}, journal() {} },
   host: () => live.me === 0,
   driving: () => live.session.driver === live.me,
+  leading: () => live.driving() || (live.host() && live.session.driver === "claude"),
   name: (id) => (id === "claude" ? "Claude" : live.session.people.find(([person]) => person === id)?.[1] ?? "someone"),
   send(message) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));

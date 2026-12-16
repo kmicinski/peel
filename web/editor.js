@@ -6,6 +6,7 @@
 //
 //   await startEditor(onChange)   onChange() after the tabs or the file shown change
 //   show(path, line?)   open or switch to a file      close(path)
+//   highlight(path, line, to)   show those lines marked, until the person moves
 //   flush()             write what is not yet saved   reload(mtimes)
 //   shown()             the path of the file shown, or null
 //   opened()            the paths of the files open
@@ -43,8 +44,8 @@ export function writable() {
   editor.updateOptions({ readOnly: !live.driving() || Boolean(files.get(active)?.binary) });
 }
 
-// Where the driver is: the file, and the selection as Monaco's four numbers.
-const view = () => live.driving() && live.send({ view: { file: active, selection: active && Object.values(editor.getSelection()).slice(0, 4) } });
+// Where the one the others watch is: the file, and the selection as Monaco's four numbers.
+const view = () => live.leading() && live.send({ view: { file: active, selection: active && Object.values(editor.getSelection()).slice(0, 4) } });
 
 export async function follow({ file, selection }) {
   if (!file) return;
@@ -143,7 +144,10 @@ export async function startEditor(onChange) {
   });
   bindParedit(monaco, editor);
   bindEmacs(monaco, editor, { onSave: flush });
-  editor.onDidChangeCursorSelection(view);
+  editor.onDidChangeCursorSelection((event) => {
+    view();
+    if (event.source !== "api") marked?.clear(); // the person moved on
+  });
 
   // Text pasted in from outside the editor is journaled, by size only
   // (src/journal.rs); what was copied in here is not.
@@ -200,6 +204,16 @@ export async function show(path, line, column = 1) {
   if (document.getElementById("palette").hidden) editor.focus(); // not out of a question being answered
   view();
   changed();
+}
+
+// Lines pointed out (by Claude, or from the AI usage panel), marked as
+// Monaco marks them: a decoration, which goes when the person moves.
+let marked = null;
+export async function highlight(path, line, to = line) {
+  await show(path, line);
+  marked?.clear();
+  marked = editor.createDecorationsCollection([{ range: new monaco.Range(line, 1, to, 1), options: { isWholeLine: true, className: "pointed", overviewRuler: { color: css("yellow"), position: monaco.editor.OverviewRulerLane.Full } } }]);
+  editor.revealLinesInCenterIfOutsideViewport(line, to);
 }
 
 async function save(path) {
