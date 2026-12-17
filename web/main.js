@@ -31,10 +31,10 @@ let serving = null; // lsp.js serve, of the file shown
 // The address says where the page is: ?project=DIRECTORY, a project opened
 // in the workspace; and ?gist=ID or ?repo=OWNER/NAME, one to fetch.
 const linked = new URLSearchParams(location.search);
-// and after its #, the file shown; or, arriving, a snippet to open
+// and after its #, the file shown; or, arriving, a program to open
 // (peelOff). Read now: the page moves it as soon as it shows a file.
-const arriving = () => decodeURIComponent(location.hash.slice(1));
-const carried = (address) => /^peel=(.+)/.exec(address)?.[1];
+const arriving = () => location.hash.slice(1);
+const carried = (address) => (address.startsWith("peel=") ? new URLSearchParams(address) : null);
 const arrived = arriving();
 // The project the page is in (enter): a directory of the workspace, whose
 // files are the ones listed and open; "" is the whole workspace. In a
@@ -197,19 +197,21 @@ async function switchAI(on) {
 }
 
 // A fork is a problem peeled off for the class, and is called by its
-// number in the session: Peel 1, Peel 2. A problem made ready beforehand
-// (a directory named …peel3, languages.js) keeps the number it was given;
-// any other is the one after the last.
+// number in the session: Peel 1, Peel 2. A problem that came with its
+// number (a directory named …peel3, as a slide headed "Peel #3" is
+// peeled off into) keeps it; any other is the one after the last.
 const peel = () => Number(/peel(\d+)$/i.exec(project())?.[1]) || live.session.peels + 1;
 
 // Fork the file shown: the selection as the part to write (a hole), or
-// with nothing selected the lines its peel.json names, or all of it. The
-// host is told which it will be, and asked what to tell the class: what
-// its peel.json says, unless they say otherwise, which may be nothing.
+// with nothing selected the lines the link it came by named (peelOff), or
+// all of it. The host is told which it will be, and asked what to tell
+// the class: what the link said, unless they say otherwise, which may be
+// nothing.
 let selecting = false; // whether the host has text selected, which is what ⑂ Peel would fork
 async function startFork() {
   const [file, model, number] = [shown(), editor.getModel(), peel()];
-  const [from, to] = Array.isArray(commands.hole) ? commands.hole.map((line) => Math.min(Math.max(1, line), model.getLineCount())) : [];
+  const problem = problems.get(file) ?? {};
+  const [from, to] = (problem.lines ?? []).map((line) => Math.min(Math.max(1, line), model.getLineCount()));
   if (editor.getSelection().isEmpty() && from <= to) editor.setSelection(new monaco.Range(from, 1, to, model.getLineMaxColumn(to)));
   const selection = editor.getSelection();
   const hole = selection.isEmpty() ? null : [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn];
@@ -217,7 +219,7 @@ async function startFork() {
   const lines = hole && (hole[0] === hole[2] ? `line ${hole[0]}` : `lines ${hole[0]} to ${hole[2]}`);
   const prompt = await ask({
     blank: true,
-    value: commands.prompt ?? "",
+    value: problem.prompt ?? "",
     placeholder: `Peel ${number}: what should they do? Enter starts it: saying something is optional`,
     note: hole
       ? `Peel ${number}: everyone gets ${file} and can write only in what is selected (${lines}): the rest is locked. They see what you say here above the code. Their work reaches you when they press Submit.`
@@ -400,34 +402,40 @@ async function enter(directory, asked) {
   onChange();
 }
 
-// A link can carry a snippet after its #, as peel=JSON in base64url: a
-// slide's code, peeled off (the slides' theme makes such links).
-//   { from, name, language, text, prompt, hole }
-// where it is from (a deck), its name there ("peel3" is problem 3), its
-// language's id, the code; and for a problem what the class is told and
-// the lines that are theirs (languages.js). It is a project of its own of
-// one file, peels/FROM/NAME: made when first peeled off, and afterwards
-// left as it was here unless the host says to start it again.
+// A link can carry a program after its #: peel=PROGRAM, the program in
+// base64 (of either alphabet), which is all it needs. It may say more, as
+// a query does:
+//   &language=racket         else Racket if it starts #lang, else Python
+//   &from=DECK&name=peel3    where it is from, and its name there: peel3 is problem 3
+//   &prompt=TEXT&lines=4-5   for a problem: what the class is told, and the lines that are theirs
+// It becomes a project of its own of one file, peels/FROM/NAME (the name,
+// where none is given, is made from the program): written when first
+// peeled off, and afterwards left as it was here unless the host says to
+// start it again. What it says of the problem is kept here for ⑂ Peel.
 const PEELS = "peels";
-async function peelOff(packed) {
+const problems = new Map(); // of a file peeled off: { prompt, lines: [from, to] }
+async function peelOff(carried) {
   if (!api.local || !live.host()) return;
   const word = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
-  let snippet = {};
+  let text = "";
   try {
-    snippet = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(packed.replace(/-/g, "+").replace(/_/g, "/")), (byte) => byte.charCodeAt(0))));
-  } catch {} // not a snippet: said below
-  const language = LANGUAGES.find(({ id }) => id === snippet.language);
-  if (!language || typeof snippet.text !== "string") return ask({ placeholder: "That link carries no code Peel can open" });
-  const name = word(snippet.name) || "snippet";
-  const directory = `${PEELS}/${word(snippet.from) || "slides"}/${name}`;
+    // a + in a query reads as a space
+    const bytes = atob(carried.get("peel").replace(/-| /g, "+").replace(/_/g, "/"));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes, (byte) => byte.charCodeAt(0)));
+  } catch {} // not a program: said below
+  const language = LANGUAGES.find(({ id }) => id === (carried.get("language") ?? (/^\s*#lang\b/.test(text) ? "racket" : "python")));
+  if (!language || !text.trim()) return ask({ placeholder: "That link carries no code Peel can open" });
+  const digest = [...text].reduce((sum, character) => (Math.imul(sum, 31) + character.codePointAt(0)) >>> 0, 7).toString(36);
+  const name = word(carried.get("name")) || `snippet-${digest}`;
+  const directory = `${PEELS}/${word(carried.get("from")) || "slides"}/${name}`;
   const file = `${directory}/main.${language.extensions[0]}`;
   const had = paths().includes(file) ? held(file) ?? await api.read(file) : null;
   const again = "Start it again from the slide";
-  if (had === null || (had !== snippet.text && await ask({ placeholder: `${name} was changed here since it was peeled off`, items: ["Keep it as it is here", again] }) === again)) {
-    await api.write(file, snippet.text);
+  if (had === null || (had !== text && await ask({ placeholder: `${name} was changed here since it was peeled off`, items: ["Keep it as it is here", again] }) === again)) {
+    await api.write(file, text);
   }
-  // what makes the directory a project, and a problem where the slide set one
-  await api.write(`${directory}/peel.json`, JSON.stringify({ prompt: snippet.prompt, hole: snippet.hole }));
+  const lines = carried.get("lines")?.match(/\d+/g)?.map(Number);
+  problems.set(file, { prompt: carried.get("prompt") ?? "", lines: lines && [Math.min(...lines), Math.max(...lines)] });
   await poll();
   await enter(directory, file); // and the address names the file: looked at again, it opens what is here
 }
@@ -656,18 +664,19 @@ if (live.host() && state.name && !live.session.terminals.length) terminal("Termi
 // workspace it is kept in.
 // A guest starts where the one they watch is, which they were told on connecting.
 await following;
-const named = (live.me && shown()) || (carried(arrived) ? "" : arrived);
+const named = (live.me && shown()) || (carried(arrived) ? "" : decodeURIComponent(arrived));
 const asked = !api.local ? "" : linked.get("project") ?? (paths().includes(named) ? (await commandsFor(named, new Set(paths()))).directory : "");
 await enter(state.files.some(([path]) => path === `${asked}/`) ? asked : "", named);
 if (carried(arrived)) await peelOff(carried(arrived));
 // The next one, sent by the page of slides that opened this one: the
 // address changes after its # and the page stays. A file named there is
 // opened the same way, in its own project.
-addEventListener("hashchange", async () => {
-  const to = arriving();
-  if (!api.local || !live.host() || to === (shown() ?? "")) return;
-  if (carried(to)) return peelOff(carried(to));
-  if (paths().includes(to)) enter((await commandsFor(to, new Set(paths()))).directory, to);
+addEventListener("hashchange", async ({ newURL }) => {
+  if (!api.local || !live.host()) return;
+  const sent = new URL(newURL).hash.slice(1); // as it was sent: the page may have moved its own since
+  if (carried(sent)) return peelOff(carried(sent));
+  const to = decodeURIComponent(sent);
+  if (to !== (shown() ?? "") && paths().includes(to)) enter((await commandsFor(to, new Set(paths()))).directory, to);
 });
 
 // a link to a gist or a repository opens it

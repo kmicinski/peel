@@ -21,16 +21,12 @@
 //                 configuration, for a language Monaco does not ship
 //
 // A project is the nearest directory above a file holding a marker or a
-// peel.json, else the directory the page is in (main.js enter), which is
-// the top unless a project was opened. peel.json overrides the commands
-// and the server:
+// peel.json, or one a program was peeled off into (peels/FROM/NAME,
+// main.js peelOff), else the directory the page is in (main.js enter),
+// which is the top unless a project was opened. peel.json overrides the
+// commands and the server:
 //   { "run": "python3 play.py twinkle --roll", "test": "python3 -m pytest -x" }
-// and, at the top, switches AI assistance off: { "ai": false }. It also
-// makes its directory a problem ready to fork in a live session:
-//   { "prompt": "Write area, so that the tests pass.", "hole": [4, 6] }
-// what the class is told, and the lines that are theirs to write (from 1,
-// both included; with none, the whole file). A directory named …peel3 is
-// problem 3 of its class.
+// and, at the top, switches AI assistance off: { "ai": false }.
 
 import { api } from "./api.js";
 
@@ -147,8 +143,6 @@ const parent = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 // the project's paths): { directory, language, run, test, repl, server, here },
 // the commands with {file} filled in, and absent where there is none.
 // `here` is { run, test, repl } for running in the page (shell.js).
-// With them, what the project's peel.json says of it as a problem to
-// fork: { prompt, hole }.
 // `within` is the directory the page is in, "" for the whole workspace.
 export async function commandsFor(path, files, within = "") {
   const language = languageOf(path);
@@ -156,7 +150,8 @@ export async function commandsFor(path, files, within = "") {
   const inside = (directory, name) => (directory ? `${directory}/${name}` : name);
   const marked = (directory, names) => names.some((marker) => files.has(inside(directory, marker)));
   let directory = parent(path);
-  while (directory && directory !== within && !marked(directory, markers)) directory = parent(directory);
+  const peeled = (directory) => /^peels\/[^/]+\/[^/]+$/.test(directory);
+  while (directory && directory !== within && !peeled(directory) && !marked(directory, markers)) directory = parent(directory);
   const config = files.has(inside(directory, "peel.json"))
     ? await api.read(inside(directory, "peel.json")).then(JSON.parse).catch(() => ({}))
     : {};
@@ -164,5 +159,5 @@ export async function commandsFor(path, files, within = "") {
   const file = directory ? path.slice(directory.length + 1) : path;
   const commands = (from) => Object.fromEntries(["run", "test", "repl", "server"].map((kind) => [kind, (config[kind] ?? from[kind])?.replaceAll("{file}", file)]));
   const here = { ...commands({ ...known, ...language?.browser }), server: undefined };
-  return { directory, language, ...(api.local ? commands(known) : here), here, prompt: config.prompt, hole: config.hole };
+  return { directory, language, ...(api.local ? commands(known) : here), here };
 }

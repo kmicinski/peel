@@ -214,41 +214,38 @@ terminal only they see (`My Run`), and never on the computer `peel` is
 on. Racket is large the first time (about 35 MB to fetch, kept by the
 browser after) and does not start in a private window.
 
-**A problem made ready** is a directory with a `peel.json`:
+**A program in a link.** A link to Peel can carry a program after its
+`#`: `peel=` and then the program in base64, which is all it needs.
 
-```json
-{ "prompt": "Write odd_squares with a comprehension.", "hole": [4, 5] }
+```
+URL/#peel=cHJpbnQoImhlbGxvIikK
 ```
 
-Open its file and ⑂ Peel offers that prompt and selects those lines
-(from 1, both included) as the part to write; you can change either. A
-directory named `…peel3` (say `lec1-peel3`) is Peel 3 whatever came
-before it, so a slide that says "Peel #3" can link to it:
-`URL/#lec1-peel3/main.py` opens that file, in that project and no more
-of the workspace. Students follow you into it and see the code alone.
+Opened by the host, that is `print("hello")` in a project of its own of
+one file, and students follow you into it and see the code alone. It is
+Python unless it starts with `#lang` (Racket) or the link says
+`&language=rust`. The link may say more, the way a query does:
 
-**A snippet peeled off a slide** needs nothing made ready. A link can
-carry the code itself after its `#`, as `peel=` and then this JSON in
-base64url:
-
-```json
-{ "from": "scripting-languages", "name": "peel3", "language": "python",
-  "text": "def safe_div(a, b):\n    return a / b\n",
-  "prompt": "Make safe_div return None when b is 0.", "hole": [2, 2] }
+```
+URL/#peel=…&from=scripting-languages&name=peel3&prompt=Make%20safe_div%20return%20None&lines=2-3
 ```
 
-Opened by the host, it becomes a project of its own of one file,
-`peels/scripting-languages/peel3/main.py`: the code as the slide has it,
-and for a problem its prompt and lines (`prompt` and `hole` may be left
-out; a name that is not `peelN` is an example, numbered only if you fork
-it). Peeled off a second time it is as you left it, unless you say to
-start it again from the slide. A Peel that is already open takes the
-next link without loading again when the page that opened it sends it
+`from` and `name` say where it is kept, here
+`peels/scripting-languages/peel3/main.py` (with no name, one is made from
+the program). A name like `peel3` makes it Peel 3 whatever came before
+it. `prompt` and `lines` are for a problem: ⑂ Peel offers that prompt and
+selects those lines (from 1, both included) as the part the class
+writes; you can change either. Nothing else is written beside the
+program: no file describes the problem.
+
+Peeled off a second time, a program is as you left it, unless you say to
+start it again from the link. A Peel that is already open takes the next
+link without loading again when the page that opened it sends it
 (`window.open(URL/#peel=…, "peel")`), which is how a deck of slides and
 one Peel window run a class: the slides app's `cis400` theme puts a 🍊
-button on every code block and peels the slide on screen off with `E`.
-What collects under `peels/` is the record of what was looked at; the
-class is never shown it as a list.
+button on every code block, and `E` peels off the slide on screen, or
+whatever text is selected on it. What collects under `peels/` is the
+record of what was looked at; the class is never shown it as a list.
 
 **Point at the code to read the class.** Where proposals differ from your
 file the editor marks the lines, with a count beside them (`⑂ 12

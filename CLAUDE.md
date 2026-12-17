@@ -163,11 +163,14 @@ Comments say why, in plain sentences.
 - **Nothing machine-specific goes in the project.** Claude's settings and
   the session file (who drives, what is on screen, what last ran) live in
   the temp directory. `peel.json` is the project's own, and travels.
-- **A link may carry a snippet** (`peelOff` in `web/main.js`), and only
-  the host's page takes one. It writes two files, `main.EXT` and
-  `peel.json`, in `peels/FROM/NAME`, both names cut down to letters,
-  digits and `-`; it runs nothing, and asks before it writes over a file
-  that was changed here. A project under `peels/` has no `?project=` in
+- **A link may carry a program** (`peelOff` in `web/main.js`): the
+  program itself in base64 after `#peel=`, and nothing in JSON. Only the
+  host's page takes one. It writes one file, `main.EXT`, in
+  `peels/FROM/NAME`, both names cut down to letters, digits and `-`; it
+  runs nothing, and asks before it writes over a file that was changed
+  here. What the link says of a problem (its prompt, its lines) is kept
+  by the page for ⑂ Peel and in no file: a `peel.json` holds a project's
+  commands and its AI switch, and never a problem. A project under `peels/` has no `?project=` in
   its address, so that the address is the page's own plus a `#`: that is
   what lets the page that opened Peel send the next one without a load
   (`hashchange`). Guests are not shown `peels/` in the workspace's list.
