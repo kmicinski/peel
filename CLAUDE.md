@@ -191,6 +191,12 @@ Comments say why, in plain sentences.
   `tools/racket-wasm.sh`, which pins every source it fetches.
 - **xterm.js loads before Monaco's loader** (`index.html`): once `define`
   exists, a UMD script registers as a module and makes no global.
+- **A key that writes, types.** `Ctrl-\` (`web/tex.js`) puts its `λ` or
+  its character in through Monaco's own typing (`type`,
+  `replacePreviousChar`), never by an edit of its own making, so the one
+  writer, a fork's hole and a file that cannot be written refuse it as
+  they refuse a letter. Its table is DrRacket's (`mrlib/tex-table`,
+  copied whole) and one name more, `\cross`.
 - `web/sexp.js` operations are pure `(text, selection) -> { text, selection }`
   and never add an unbalanced bracket; `node tests/sexp.test.mjs` checks them.
 

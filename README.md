@@ -105,6 +105,7 @@ rustup component add rust-analyzer
 | `⌘P` | open a file |
 | `⌘↵` / `⇧⌘↵` | run / test the file shown |
 | `⌘J` | show or hide the terminals |
+| `Ctrl-\` | a `λ`; after a TeX name, its character |
 | `F1` | every editor command |
 
 **Emacs keys** (on by default on a Mac; the switch is in the status bar):
@@ -118,6 +119,18 @@ M-d` kill into a ring, `C-y` yanks and `M-y` cycles, `C-/` undoes,
 splices, `M-r` raises, `M-(` wraps; `Alt-↑` grows the selection. The engine
 (`web/sexp.js`) is Puffin Studio's with Racket's tokens (`#\(`, `#|…|#`,
 `#;`, braces); `node tests/sexp.test.mjs` checks it.
+
+**Symbols**, as DrRacket has them: `Ctrl-\` (the Control key on a Mac too,
+not `⌘`) types a `λ`, and straight after a backslash name it puts the
+character TeX means by it there instead: `\alpha` becomes `α`,
+`\rightarrow` `→`, `\forall` `∀`, in any language. A name need only be
+begun far enough to be the only one (`\lam`), and a whole name is taken
+though longer ones begin so (`\in` is `∈`, for all of `\int`); begun
+less far it grows as far as the names agree (`\righ` to `\right`) or
+stays as it is. After anything else, a name it does not know among
+them, the key types its `λ`. The names (`web/tex.js`) are DrRacket's own table, and
+`\cross` for `×` beside its `\times`. It is typing: someone who may not
+type there may not do this either.
 
 ## Sync and submit
 
@@ -464,6 +477,7 @@ web/live.js      the session, in the page  web/usage.js   the AI usage panel
 web/solutions.js a fork's proposals, gathered and counted where the host points
 web/review.js    Claude's proposals in the editor: accept, reject, or ask first
 web/emacs.js, paredit.js, sexp.js          Emacs keys and structured editing
+web/tex.js       DrRacket's TeX names for symbols, and the key that types them
 web/zip.js       a zip, written in the page
 web/vendor/      Monaco and xterm.js (web/vendor.sh fetches them), Puffin's
                  browser engine (from a puffin-lang checkout), and Racket

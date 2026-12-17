@@ -38,6 +38,7 @@ import { live } from "./live.js";
 import { bindServers, saved } from "./lsp.js";
 import { bindParedit, difference } from "./paredit.js";
 import { settings } from "./settings.js";
+import { bindTex } from "./tex.js";
 
 export let monaco;
 export let editor;
@@ -244,6 +245,7 @@ export async function startEditor(onChange) {
   });
   bindParedit(monaco, editor);
   bindEmacs(monaco, editor, { onSave: flush });
+  bindTex(monaco, editor);
   // The mouse of the one the others watch is what they point with: where it
   // is in the text goes out, and goes again as the text scrolls under it.
   // Typing puts it away, as a computer does its pointer.
